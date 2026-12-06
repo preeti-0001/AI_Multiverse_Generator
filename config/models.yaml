@@ -1,0 +1,20 @@
+# Every model the pipeline may load, with its licence.
+# With publishable: true in settings.yaml, models with commercial_ok: false are refused.
+# Check each licence yourself before publishing; these entries are starting points.
+
+llm:
+  qwen3:4b-instruct-2507:
+    license: Apache-2.0
+    commercial_ok: true
+
+video:
+  wan2.2-ti2v-5b:
+    license: Apache-2.0
+    commercial_ok: true
+  wan2.2-i2v-14b:
+    license: Apache-2.0
+    commercial_ok: true
+
+image: {}
+tts: {}
+music: {}

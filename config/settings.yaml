@@ -1,0 +1,50 @@
+# Main settings. Machine-specific values (URLs, root path) can be overridden in .env.
+
+paths:
+  knowledge_base: data/knowledge_base
+  database: data/database/multiverse.db
+  exports: data/exports
+  stories: stories
+  prompts: prompts
+  logs: logs
+
+llm:
+  base_url: http://localhost:11434
+  model: qwen3:4b-instruct-2507
+  num_ctx: 16384            # practical limit on 8 GB; the model supports more
+  num_predict: 4096         # max tokens per reply; reserved out of num_ctx
+  creative_temperature: 0.8
+  structured_temperature: 0.1
+  send_think_flag: true     # sends "think": false; set false if your Ollama version rejects it
+  structured_retries: 1     # retries with the validation error appended
+  connect_timeout: 10
+  read_timeout: 600         # seconds between streamed chunks
+  chars_per_token: 3.5      # used to estimate prompt size before sending
+
+comfyui:
+  base_url: http://127.0.0.1:8188
+
+gpu:
+  free_comfyui_before_llm: true
+  unload_llm_before_comfyui: true
+
+story:
+  # First-milestone limits. Raise them once the pipeline is reliable.
+  max_scenes: 3
+  min_scenes: 2
+  max_characters: 2
+  max_dialogue_lines_per_scene: 6
+  target_seconds: 90
+  # Selection: how many recent stories to look at when avoiding repeats,
+  # and how much to down-weight a repeated world/genre/theme.
+  recent_window: 5
+  repeat_penalty: 0.25
+  max_context_characters: 12
+  max_context_events: 30
+
+approvals:
+  screenplay: true    # gate after the continuity check
+  designs: true       # gate after reference sheets (Phase 3+)
+  episode: true       # gate before the KB update (Phase 5+)
+
+publishable: false    # when true, refuse models with commercial_ok: false (config/models.yaml)

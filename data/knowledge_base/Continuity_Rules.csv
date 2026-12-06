@@ -1,0 +1,19 @@
+rule_id,rule_type,subject,value,description,severity
+RULE_001,world_forbids,WORLD_002,electricity,The Ashen Wilds have no electricity,error
+RULE_002,world_forbids,WORLD_001,magic,Magic does not exist in Lumen City,error
+RULE_003,world_forbids,WORLD_003,electricity,Tidehollow has no electricity; lights are oil-burning,error
+RULE_004,world_forbids,WORLD_004,sunlight,The sun is never seen inside the Clockwork Court,error
+RULE_005,world_forbids,WORLD_002,phone,There are no phones or radios in the Ashen Wilds,error
+RULE_006,character_dead,CHAR_0003,,Old Tomas died in the Lumen blackout and cannot appear on screen; he may only be mentioned,error
+RULE_007,requires_crossing,*,,Characters appear outside their home world only after a recorded crossing,error
+RULE_008,character_world_locked,CHAR_0011,WORLD_005,The Doorwarden never leaves the Hollow Between,error
+RULE_009,,,,Alternate versions share their original's core values and voice but not their memories,guidance
+RULE_010,,,,Crossing between worlds needs a Vale Map and always passes through the Hollow Between,guidance
+RULE_011,,,,Kito never speaks words; it communicates with beeps and light patterns,guidance
+RULE_012,,,,Mira Vale's prosthetic is her left hand; Ash Mira has no prosthetic,guidance
+RULE_013,,,,Tide-magic in Tidehollow works only under a full moon,guidance
+RULE_014,,,,Clockwork Court residents who run out of time tokens freeze in place,guidance
+RULE_015,,,,"Lady Quill never tells a direct lie, though she misleads",guidance
+RULE_016,,,,Nobody knows who made the Vale Maps; stories may hint but must not reveal it,guidance
+RULE_017,,,,In the Ashen Wilds the dead are never named aloud,guidance
+RULE_018,,,,"Alternate selves who meet feel an unexplained recognition, never instant friendship",guidance

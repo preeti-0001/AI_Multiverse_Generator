@@ -1,0 +1,5 @@
+rule_id,rule_type,subject,value,description
+RULE_001,world_forbids,WORLD_002,electricity,"The Ashen Wilds have no electricity"
+RULE_002,world_forbids,WORLD_001,magic,"Magic does not exist in Lumen City"
+RULE_003,requires_crossing,*,,"Characters only appear outside their home world after a recorded crossing"
+RULE_004,,,,"Alternate versions of a character share their original's core values"

@@ -1,0 +1,3 @@
+world_id,name,description,technology,rules,allowed_genres,weight
+WORLD_001,Lumen City,"A rain-soaked megacity lit by living neon",high,"Magic does not exist; AI is common",GEN_001;GEN_002,1
+WORLD_002,The Ashen Wilds,"A burned frontier where spirits walk at dusk",low,"No electricity; spirits are real",GEN_002;GEN_003,1

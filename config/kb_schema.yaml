@@ -1,0 +1,67 @@
+# Maps your seven CSV files to what the app needs from them.
+# Edit the column names to match your files. Columns not listed here are kept
+# and passed to the LLM as-is, so you don't need to describe every column.
+#
+# file:        one name or a list of accepted names (first match wins)
+# id_column:   unique ID per row (required)
+# name_column: human-readable name (optional; falls back to the ID)
+# references:  column -> table it must point to. Multiple IDs in one cell can
+#              be separated with ";".
+
+tables:
+  worlds:
+    file: Worlds.csv
+    id_column: world_id
+    name_column: name
+    weight_column: weight              # optional selection weight
+    allowed_genres_column: allowed_genres   # optional ";"-separated genre IDs
+
+  characters:
+    file: Character_Tracker.csv
+    id_column: character_id
+    name_column: name
+    world_column: world_id
+    original_column: original_id       # alternate selves point to their original
+    status_column: status              # e.g. alive / dead / missing
+    references:
+      world_id: worlds
+      original_id: characters
+
+  genres_formats:
+    file: [Genres_and_Formats.csv, "Genres_&_Formats.csv"]
+    id_column: id
+    name_column: name
+    kind_column: kind                  # values "genre" or "format"
+    weight_column: weight
+
+  themes:
+    file: Themes.csv
+    id_column: theme_id
+    name_column: name
+    weight_column: weight
+
+  continuity_rules:
+    file: Continuity_Rules.csv
+    id_column: rule_id
+    # Machine-checkable rows use these three columns. Rows with an empty or
+    # unknown rule_type are treated as guidance for the LLM.
+    rule_type_column: rule_type
+    subject_column: subject
+    value_column: value
+    text_column: description
+
+  start_here:
+    file: Start_Here.csv
+    id_column: idea_id
+    name_column: title
+    world_column: world_id             # ideas for the selected world are preferred
+    references:
+      world_id: worlds
+      genre_id: genres_formats
+      theme_id: themes
+      character_ids: characters
+
+  story_planner:
+    file: Story_Planner.csv
+    id_column: element_id
+    name_column: element

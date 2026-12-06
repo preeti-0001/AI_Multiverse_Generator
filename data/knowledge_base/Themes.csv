@@ -1,0 +1,9 @@
+theme_id,name,emotion,storytelling_direction,visual_style,color_palette,weight
+THM_001,Lost and found,Longing turning to hope,Something or someone lost returns changed,Warm light breaking through cold blue,Cold blue to warm gold,1.2
+THM_002,The cost of truth,Tension and resolve,Learning the truth costs the hero something real,"High contrast, deep shadows","Black, white, one red accent",1
+THM_003,Belonging,Loneliness to warmth,An outsider finds or builds a place,Wide lonely frames becoming close and crowded,Grey to warm amber,1
+THM_004,Second chances,Regret to relief,A character gets to undo or redo a mistake,"Mirrored compositions, repeated locations",Muted pastels,1
+THM_005,Fear of change,Anxiety to acceptance,Clinging to the old way until it breaks,Static framing that slowly starts to move,Sepia to clear colour,0.8
+THM_006,Sacrifice,Grief and pride,Someone gives up something precious for others,"Low angles, silhouettes against light",Deep purple and gold,0.8
+THM_007,Memory and identity,Confusion to clarity,"Who are we without our memories, or with someone else's","Soft focus, overlapping images",Faded teal and rose,0.9
+THM_008,Hope in small things,Quiet joy,Tiny acts of kindness change a hard day,Close-ups of hands and small objects,Soft greens and yellows,1
