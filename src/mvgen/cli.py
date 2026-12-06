@@ -13,7 +13,10 @@ from .app import build, setup_logging
 from .config import load_settings
 from .kb import store
 from .kb.checks import has_errors
+from .comfyui.check import check_comfy
+from .comfyui.client import ComfyUnavailable
 from .llm.ollama import LLMError
+from .media import ffmpeg
 from .story import runner
 from .story.models import ContinuityReport
 
@@ -58,6 +61,24 @@ def doctor(root: Optional[Path] = ROOT_OPT) -> None:
             typer.echo(f"Model: {a.settings.llm.model} NOT installed. Run: ollama pull {a.settings.llm.model}")
     except LLMError as exc:
         typer.echo(f"Ollama: {exc}")
+    try:
+        typer.echo(f"FFmpeg: {ffmpeg.check(a.settings.export)}")
+    except ffmpeg.FFmpegError as exc:
+        typer.echo(f"FFmpeg: {exc}")
+    try:
+        stats = a.comfy.health()
+        devices = stats.get("devices") or [{}]
+        vram = devices[0].get("vram_total", 0) / 2**30
+        typer.echo(f"ComfyUI: reachable at {a.settings.comfyui.base_url} ({devices[0].get('name', '?')}, {vram:.1f} GB)")
+        problems = check_comfy(a.settings, a.comfy, a.workflows)
+        if problems:
+            typer.echo("ComfyUI is missing things the workflows need:")
+            for p in problems:
+                typer.echo(f"  - {p}")
+        else:
+            typer.echo("ComfyUI: all workflow nodes and model files found")
+    except ComfyUnavailable as exc:
+        typer.echo(f"ComfyUI: {exc}")
     if a.settings.publishable:
         typer.echo("publishable: true -> non-commercial models will be refused")
 
@@ -120,11 +141,24 @@ def _report_run(a, story_id: str, result: runner.RunResult) -> None:
             for f in report.findings:
                 where = f" {f.scene_id}" if f.scene_id else ""
                 typer.echo(f"  [{f.level}]{where} {f.check}: {f.message}")
+        elif result.waiting_gate == "designs":
+            typer.echo(f"\nCharacter references: {ctx.dir / 'assets' / 'characters'}")
+            typer.echo(f"Shot plan: {ctx.dir / 'shots.json'}")
+            typer.echo("To redo a character's look, delete its reference.png and run again before approving.")
+        elif result.waiting_gate == "episode":
+            report = json.loads((ctx.dir / "final_report.json").read_text(encoding="utf-8"))
+            typer.echo(f"\nEpisode: {ctx.dir / report['episode']}")
+            typer.echo(
+                f"{report['actual_seconds']}s, {report['shots']} shots "
+                f"({report['video_shots']} video, {report['still_shots']} still)"
+            )
+            for p in report["problems"]:
+                typer.echo(f"  ! {p}")
         typer.echo(f"\nWaiting for approval of '{result.waiting_gate}'. Review {ctx.dir}, then:")
         typer.echo(f"  mvgen story approve {story_id}")
         typer.echo(f"  or: mvgen story reject {story_id} --stage <stage>")
     elif result.finished:
-        typer.echo("\nAll built stages are done. Later stages (cast, TTS, images, video) come in the next phases.")
+        typer.echo(f"\nDone. Episode: {a.story(story_id).dir / 'final' / 'episode.mp4'}")
 
 
 def _run(a, story_id: str, until: Optional[str]) -> None:

@@ -1,0 +1,15 @@
+# SDXL text-to-image: a shot keyframe with no character reference.
+# Logical input -> node title and input name in the API-format JSON next to this file.
+inputs:
+  checkpoint: {node: Checkpoint, input: ckpt_name}
+  positive: {node: Positive Prompt, input: text}
+  negative: {node: Negative Prompt, input: text}
+  width: {node: Image Size, input: width}
+  height: {node: Image Size, input: height}
+  seed: {node: Sampler, input: seed}
+  steps: {node: Sampler, input: steps}
+  cfg: {node: Sampler, input: cfg}
+  sampler: {node: Sampler, input: sampler_name}
+  scheduler: {node: Sampler, input: scheduler}
+  prefix: {node: Save, input: filename_prefix}
+required: [positive, seed]

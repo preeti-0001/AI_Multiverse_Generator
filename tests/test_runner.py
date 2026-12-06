@@ -73,13 +73,14 @@ def test_failure_is_recorded_and_resume_reuses_finished_scenes(make_app):
     assert llm.calls.count("Scene") == 1
 
 
-def test_approve_then_finish(make_app):
+def test_approve_then_continue_to_designs_gate(make_app):
     app = make_app()
     sid = _new(app)
     runner.run(app.story(sid))
     assert runner.approve(app.story(sid)) == "screenplay"
     res = runner.run(app.story(sid))
-    assert res.finished and res.ran == []
+    assert res.ran == ["cast", "timings", "shots", "references"]
+    assert res.waiting_gate == "designs"
 
 
 def test_approval_voided_when_screenplay_changes(make_app):
@@ -116,7 +117,8 @@ def test_reject_clears_downstream(make_app):
     ctx = app.story(sid)
     runner.run(ctx)
     cleared = runner.reject(ctx, "scene_list")
-    assert cleared == ["scene_list", "screenplay", "continuity"]
+    assert cleared[:3] == ["scene_list", "screenplay", "continuity"]
+    assert cleared[-1] == "assemble"
     assert not (ctx.dir / "screenplay.json").exists()
     assert (ctx.dir / "plan.json").exists()
     res = runner.run(ctx)

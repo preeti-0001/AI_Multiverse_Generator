@@ -3,16 +3,18 @@
 Local pipeline that writes interconnected stories in a shared multiverse and, in later
 phases, turns them into short video episodes with ComfyUI.
 
-This is **Phase 1 (Foundation)**: knowledge base, SQLite store, Ollama client and the story
-stages from world selection to a continuity-checked screenplay, with resume and an
-approval gate. See [docs/DESIGN.md](docs/DESIGN.md) for the full design and roadmap.
+It goes from the knowledge base to a finished MP4: story, screenplay, continuity check,
+shot plan, character portraits, keyframes, short animated clips, and FFmpeg assembly with
+subtitles. Voice and music come next. See [docs/DESIGN.md](docs/DESIGN.md) for the design
+and roadmap, and [docs/COMFYUI_SETUP.md](docs/COMFYUI_SETUP.md) for the ComfyUI models and
+nodes.
 
 ## Setup (Windows, PowerShell)
 
 1. Install [Ollama](https://ollama.com) and pull the model:
 
    ```powershell
-   ollama pull qwen3:4b
+   ollama pull qwen3:4b-instruct-2507
    ```
 
 2. Create the app's own virtual environment (keep it separate from ComfyUI's Python):
@@ -43,13 +45,22 @@ approval gate. See [docs/DESIGN.md](docs/DESIGN.md) for the full design and road
    ```
 
 ## Making a story
+$env:Path += ";C:\Users\Prity\AppData\Local\Microsoft\WinGet\Links"
+Ollama, ComfyUI and FFmpeg must be set up first ([docs/COMFYUI_SETUP.md](docs/COMFYUI_SETUP.md));
+`mvgen doctor` checks all three.
 
 ```powershell
-mvgen story new              # picks world/genre/theme, writes premise, plan, scenes, checks continuity
+mvgen story new                    # story -> screenplay -> continuity check, then waits
+mvgen story approve STORY_0001     # approve the screenplay
+mvgen story run STORY_0001         # shot plan + character portraits, then waits
+mvgen story approve STORY_0001     # approve the character designs
+mvgen story run STORY_0001         # keyframes, clips, assembly, then waits
+mvgen story approve STORY_0001     # approve the episode
 mvgen story status STORY_0001
-mvgen story approve STORY_0001
-mvgen story list
 ```
+
+There are three approval points: the screenplay, the character designs and the
+finished episode. Turn any of them off under `approvals:` in `config\settings.yaml`.
 
 Everything for a story is in `stories\STORY_0001\`:
 
@@ -62,13 +73,24 @@ Everything for a story is in `stories\STORY_0001\`:
 | `scenes\SCENE_###.md` / `.json` | Each scene as prose, then as structured data |
 | `screenplay.json` | All scenes |
 | `continuity_report.json` | Errors, warnings and notes |
+| `cast.json`, `kb_changes.json` | Characters with their look; proposed new characters for the canon |
+| `line_timings.json` | Estimated length of each line (real voice timing comes with TTS) |
+| `shots.json` | Shots per scene, durations, and which are animated or still |
+| `assets\characters\<ID>\reference.png` | Character portraits |
+| `assets\keyframes\<SHOT>.png` | First frame of each shot |
+| `videos\shots\<SHOT>.mp4` | Animated clips |
+| `final\episode.mp4`, `final\subtitles.srt` | The episode (720p, 24 fps, H.264, AAC, subtitle track) |
+| `final_report.json` | Duration check and any shots that fell back to stills |
 | `approvals.json` | What you approved, tied to the exact content |
+
+To keep a character's approved portrait for future stories, copy it to
+`assets_library\characters\<ID>\reference.png`; existing characters reuse it from there.
 
 ### Resume, edits and redo
 
 - If a run fails (Ollama crash, bad output), run `mvgen story run STORY_0001`. Finished
   stages and finished scenes are reused.
-- You can edit any output by hand. The next `story run` re-runs only the stages after it.
+- You can edit any output by hand, including `shots.json` (for example, switch a shot's `mode` between `video` and `still`). The next `story run` re-runs only the stages after it.
   Editing a prompt in `prompts\` re-runs the stages that use it.
 - `mvgen story reject STORY_0001 --stage plan` clears the plan and everything after it.
 - An approval is void if the approved content changes afterwards.
@@ -108,6 +130,5 @@ The tests use a fake model, so Ollama doesn't need to be running.
 
 ## What's next
 
-Phase 2 assigns real IDs to new characters and applies each approved story's changes to
-the database. Then come the ComfyUI client, TTS, FFmpeg assembly and image-to-video, in the
-order in the design doc.
+- Voices (TTS) and music. Episodes currently have a silent audio track and subtitles.
+- Applying each approved story's `kb_changes.json` to the database (permanent IDs for new characters, events).

@@ -100,3 +100,93 @@ class ContinuityFinding(BaseModel):
 class ContinuityReport(BaseModel):
     passed: bool
     findings: list[ContinuityFinding]
+
+
+# ---- production (cast, timing, shots, media) ------------------------------
+
+class CastMember(BaseModel):
+    character_id: str
+    name: str
+    role: str
+    is_new: bool
+    visual: str = Field(description="Appearance and clothing used in every image prompt")
+
+
+class Cast(BaseModel):
+    style: str
+    world_style: str
+    members: list[CastMember]
+
+
+class LineTiming(BaseModel):
+    scene_id: str
+    index: int
+    character_id: str
+    text: str
+    emotion: str
+    on_screen: bool
+    seconds: float
+    start: float = 0.0  # offset inside its shot, filled in by shot planning
+
+
+class LineTimings(BaseModel):
+    method: str  # "estimate" until TTS exists, then "tts"
+    lines: list[LineTiming]
+
+
+class ShotDraft(BaseModel):
+    shot_type: str = Field(description="establishing, wide, medium, close-up or over-the-shoulder")
+    character_id: str = Field(description="The one character in frame, or empty string for none")
+    camera_move: str = Field(description="static, slow push in, slow pull out, pan left or pan right")
+    visual_description: str = Field(description="What is in the frame, for the image prompt")
+    motion: str = Field(description="One simple movement during the shot, for the video prompt")
+    line_indexes: list[int] = Field(description="Indexes of the dialogue lines spoken during this shot")
+    duration_seconds: float
+
+
+class ShotDraftList(BaseModel):
+    shots: list[ShotDraft]
+
+
+class Shot(BaseModel):
+    shot_id: str
+    scene_id: str
+    index: int
+    shot_type: str
+    character_id: str | None
+    camera_move: str
+    visual_description: str
+    motion: str
+    environment: str
+    time_of_day: str
+    lines: list[LineTiming]
+    duration: float
+    mode: str  # "video" or "still"
+    seed: int
+
+
+class ShotPlan(BaseModel):
+    total_seconds: float
+    shots: list[Shot]
+
+
+class ClipRecord(BaseModel):
+    shot_id: str
+    mode: str  # "video" or "still"
+    clip: str | None = None
+    note: str = ""
+
+
+class ClipManifest(BaseModel):
+    clips: list[ClipRecord]
+
+
+class FinalReport(BaseModel):
+    episode: str
+    subtitles: str | None
+    expected_seconds: float
+    actual_seconds: float
+    shots: int
+    video_shots: int
+    still_shots: int
+    problems: list[str]

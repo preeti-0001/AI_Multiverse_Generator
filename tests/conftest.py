@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import re
 import shutil
+import struct
+import zlib
 from pathlib import Path
 
 import pytest
@@ -9,8 +12,11 @@ from mvgen import db
 from mvgen.app import build
 from mvgen.config import load_settings
 from mvgen.kb import store
+from mvgen.comfyui.client import ComfyError
 from mvgen.story.models import (
     DialogueLine,
+    ShotDraft,
+    ShotDraftList,
     Plan,
     PlanCharacter,
     Scene,
@@ -29,6 +35,7 @@ def project(tmp_path: Path, monkeypatch) -> Path:
         monkeypatch.delenv(env, raising=False)
     shutil.copytree(REPO / "config", tmp_path / "config")
     shutil.copytree(REPO / "prompts", tmp_path / "prompts")
+    shutil.copytree(REPO / "workflows", tmp_path / "workflows")
     kb = tmp_path / "data" / "knowledge_base"
     kb.mkdir(parents=True)
     for f in (REPO / "examples" / "knowledge_base").glob("*.csv"):
@@ -127,12 +134,71 @@ class FakeLLM:
             )
         if model is SoftNotes:
             return SoftNotes(notes=[])
+        if model is ShotDraftList:
+            text = messages[-1]["content"]
+            n = len(re.findall(r"(?m)^\d+: ", text))
+            char = re.search(r"Characters in this scene: (\S+?)[,\n]", text).group(1)
+            return ShotDraftList(shots=[
+                ShotDraft(shot_type="establishing", character_id="", camera_move="slow push in",
+                          visual_description="A rainy street", motion="rain falls", line_indexes=[],
+                          duration_seconds=3.0),
+                ShotDraft(shot_type="medium", character_id=char, camera_move="static",
+                          visual_description="Mira waits", motion="she turns her head",
+                          line_indexes=list(range(n)), duration_seconds=3.0),
+            ])
         raise AssertionError(f"unexpected model {model}")
+
+
+def tiny_png(width: int = 64, height: int = 36, rgb=(40, 90, 160)) -> bytes:
+    row = b"\x00" + bytes(rgb) * width
+    raw = row * height
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
+
+
+class FakeComfy:
+    """Stands in for ComfyClient. Images are tiny PNGs; video jobs return a few frames."""
+
+    def __init__(self, video_frames: int = 6, fail_video: bool = False):
+        self.video_frames = video_frames
+        self.fail_video = fail_video
+        self.jobs: list[set[str]] = []
+        self.uploads: list[str] = []
+
+    def health(self):
+        return {"system": {}}
+
+    def free(self):
+        pass
+
+    def upload_image(self, path, name=None):
+        assert Path(path).exists()
+        self.uploads.append(name or Path(path).name)
+        return name or Path(path).name
+
+    def run(self, graph, timeout):
+        kinds = {n["class_type"] for n in graph.values()}
+        self.jobs.append(kinds)
+        if "Wan22ImageToVideoLatent" in kinds:
+            if self.fail_video:
+                raise ComfyError("workflow failed: torch.OutOfMemoryError")
+            return [{"filename": f"f_{i:05d}.png", "subfolder": "", "type": "output"} for i in range(self.video_frames)]
+        return [{"filename": "img.png", "subfolder": "", "type": "output"}]
+
+    def download(self, ref, dest):
+        dest = Path(dest)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(tiny_png())
+        return dest
 
 
 @pytest.fixture
 def make_app(project, imported):
-    def _make(llm=None):
-        return build(project, llm=llm or FakeLLM())
+    def _make(llm=None, comfy=None):
+        return build(project, llm=llm or FakeLLM(), comfy=comfy or FakeComfy())
 
     return _make

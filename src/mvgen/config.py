@@ -38,6 +38,69 @@ class LLMConfig(BaseModel):
 
 class ComfyUIConfig(BaseModel):
     base_url: str = "http://127.0.0.1:8188"
+    workflows: str = "workflows"
+    poll_seconds: float = 2.0
+    image_timeout: float = 600        # seconds per image job
+    video_timeout: float = 2400       # seconds per video clip job
+    restart_wait: float = 180         # how long to wait for ComfyUI to come back after a crash
+    job_retries: int = 1              # resubmits after a crash or failed job
+
+
+class VideoConfig(BaseModel):
+    enabled: bool = True
+    workflow: str = "image_to_video_wan22_5b"
+    unet: str = "wan2.2_ti2v_5B_fp16.safetensors"
+    text_encoder: str = "umt5_xxl_fp8_e4m3fn_scaled.safetensors"
+    vae: str = "wan2.2_vae.safetensors"
+    width: int = 640
+    height: int = 352
+    frames: int = 49                  # 4n+1; 49 frames at 24 fps is about 2 seconds
+    fps: int = 24
+    steps: int = 20
+    cfg: float = 5.0
+    shift: float = 8.0
+    sampler: str = "uni_pc"
+    scheduler: str = "simple"
+    negative: str = "blurry, distorted face, extra limbs, static, flicker, text, watermark, low quality"
+    max_stretch: float = 2.0          # slow a clip down at most this much to fill its shot
+    max_clips: int = 0                # 0 = no limit; otherwise only the first N shots get video
+
+
+class ImageConfig(BaseModel):
+    checkpoint: str = "sd_xl_base_1.0.safetensors"
+    reference_workflow: str = "character_reference"
+    keyframe_workflow: str = "keyframe_ipadapter"   # or "keyframe" (no IP-Adapter)
+    style: str = "cinematic animated film still, consistent character design, soft volumetric light"
+    negative: str = "text, watermark, logo, blurry, deformed, extra fingers, bad anatomy, cropped, lowres"
+    steps: int = 25
+    cfg: float = 6.0
+    sampler: str = "dpmpp_2m"
+    scheduler: str = "karras"
+    reference_width: int = 832
+    reference_height: int = 1216
+    keyframe_width: int = 1344
+    keyframe_height: int = 768
+    ipadapter_preset: str = "PLUS (high strength)"
+    ipadapter_weight: float = 0.65
+
+
+class ShotConfig(BaseModel):
+    max_shots_per_scene: int = 10
+    min_seconds: float = 2.0
+    max_seconds: float = 8.0
+    words_per_second: float = 2.6     # used to estimate line length until TTS exists
+    line_padding: float = 0.6
+
+
+class ExportConfig(BaseModel):
+    ffmpeg: str = "ffmpeg"
+    ffprobe: str = "ffprobe"
+    width: int = 1280
+    height: int = 720
+    fps: int = 24
+    crf: int = 20
+    preset: str = "medium"
+    subtitles: str = "soft"           # soft (selectable track), burn (drawn into the picture) or none
 
 
 class GPUConfig(BaseModel):
@@ -111,12 +174,19 @@ class Settings(BaseModel):
     gpu: GPUConfig = Field(default_factory=GPUConfig)
     story: StoryConfig = Field(default_factory=StoryConfig)
     approvals: ApprovalsConfig = Field(default_factory=ApprovalsConfig)
+    image: ImageConfig = Field(default_factory=ImageConfig)
+    video: VideoConfig = Field(default_factory=VideoConfig)
+    shots: ShotConfig = Field(default_factory=ShotConfig)
+    export: ExportConfig = Field(default_factory=ExportConfig)
     publishable: bool = False
     kb_schema: KBSchema
     models: dict[str, Any] = Field(default_factory=dict)
 
     def path(self, key: str) -> Path:
-        p = Path(getattr(self.paths, key))
+        return self.path_of(getattr(self.paths, key))
+
+    def path_of(self, value: str) -> Path:
+        p = Path(value)
         return p if p.is_absolute() else self.root / p
 
     @property

@@ -19,7 +19,8 @@ from pathlib import Path
 from .. import db
 from ..ids import next_id
 from .models import ContinuityReport
-from .stages import STAGE_INDEX, STAGES, Stage, StoryContext
+from .pipeline import STAGE_INDEX, STAGES
+from .stages import Stage, StoryContext
 
 log = logging.getLogger(__name__)
 
@@ -90,6 +91,8 @@ def input_hash(ctx: StoryContext, stage: Stage) -> str:
     if stage.uses_llm:
         llm = ctx.settings.llm
         h.update(json.dumps([llm.model, llm.creative_temperature, llm.structured_temperature]).encode())
+    if stage.extra_hash:
+        h.update(json.dumps(stage.extra_hash(ctx), sort_keys=True, default=str).encode())
     h.update(ctx.settings.story.model_dump_json().encode())
     return h.hexdigest()
 
@@ -203,6 +206,8 @@ def run(ctx: StoryContext, until: str | None = None) -> RunResult:
                 _clear_outputs(ctx, stage)
             if stage.uses_llm:
                 ctx.guard.for_llm()
+            if stage.uses_comfy:
+                ctx.guard.for_comfyui()
             log.info("[%s] running %s", ctx.story_id, stage.name)
             _mark(ctx, stage, "running", h)
             try:

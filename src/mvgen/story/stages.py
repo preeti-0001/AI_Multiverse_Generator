@@ -9,7 +9,7 @@ import json
 import sqlite3
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable
+from typing import TYPE_CHECKING, Any, Callable
 
 from pydantic import BaseModel
 
@@ -31,6 +31,10 @@ from .models import (
 )
 from .selection import select
 
+if TYPE_CHECKING:
+    from ..comfyui.client import ComfyClient
+    from ..comfyui.workflows import WorkflowLibrary
+
 NEW_PREFIX = "NEW_"
 NARRATOR = "NARRATOR"
 
@@ -43,6 +47,8 @@ class StoryContext:
     prompts: PromptLibrary
     guard: GpuGuard
     story_id: str
+    comfy: "ComfyClient | None" = None
+    workflows: "WorkflowLibrary | None" = None
 
     @property
     def dir(self) -> Path:
@@ -81,8 +87,11 @@ class Stage:
     deps: list[str] = field(default_factory=list)
     prompts: list[str] = field(default_factory=list)
     uses_llm: bool = False
+    uses_comfy: bool = False
     gate: str | None = None  # approval gate that follows this stage
     version: int = 1  # bump when the stage's code changes in a way that should re-run it
+    # Extra inputs for the hash, e.g. media settings and workflow files
+    extra_hash: Callable[[StoryContext], Any] | None = None
 
 
 # ---- helpers -----------------------------------------------------------
@@ -310,30 +319,3 @@ def stage_continuity(ctx: StoryContext) -> None:
             )
 
     ctx.write_json("continuity_report.json", ContinuityReport(passed=checker.passed(findings), findings=findings))
-
-
-STAGES: list[Stage] = [
-    Stage("selection", stage_selection, ["selection.json"]),
-    Stage("premise", stage_premise, ["premise.md"], deps=["selection"], prompts=["premise"], uses_llm=True),
-    Stage("plan", stage_plan, ["plan.json"], deps=["selection", "premise"], prompts=["plan"], uses_llm=True),
-    Stage("scene_list", stage_scene_list, ["scene_list.json"], deps=["plan"], prompts=["scene_list"], uses_llm=True),
-    Stage(
-        "screenplay",
-        stage_screenplay,
-        ["screenplay.json", "scenes"],
-        deps=["selection", "plan", "scene_list"],
-        prompts=["scene_prose", "scene_extract"],
-        uses_llm=True,
-    ),
-    Stage(
-        "continuity",
-        stage_continuity,
-        ["continuity_report.json"],
-        deps=["selection", "plan", "screenplay"],
-        prompts=["continuity_soft"],
-        uses_llm=True,
-        gate="screenplay",
-    ),
-]
-
-STAGE_INDEX = {s.name: i for i, s in enumerate(STAGES)}

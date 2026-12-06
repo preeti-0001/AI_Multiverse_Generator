@@ -10,7 +10,7 @@ paths:
 
 llm:
   base_url: http://localhost:11434
-  model: qwen3:4b-instruct-2507
+  model: qwen3:4b
   num_ctx: 16384            # practical limit on 8 GB; the model supports more
   num_predict: 4096         # max tokens per reply; reserved out of num_ctx
   creative_temperature: 0.8
@@ -23,6 +23,66 @@ llm:
 
 comfyui:
   base_url: http://127.0.0.1:8188
+  workflows: workflows
+  poll_seconds: 2
+  image_timeout: 600        # seconds per image job
+  video_timeout: 2400       # seconds per video clip
+  restart_wait: 180         # wait this long for ComfyUI to come back after a crash
+  job_retries: 1
+
+# Images: SDXL. See docs/COMFYUI_SETUP.md for the files these names refer to.
+image:
+  checkpoint: sd_xl_base_1.0.safetensors
+  reference_workflow: character_reference
+  keyframe_workflow: keyframe_ipadapter   # "keyframe" if you skip IP-Adapter
+  style: "cinematic animated film still, consistent character design, soft volumetric light"
+  negative: "text, watermark, logo, blurry, deformed, extra fingers, bad anatomy, cropped, lowres"
+  steps: 25
+  cfg: 6.0
+  sampler: dpmpp_2m
+  scheduler: karras
+  reference_width: 832
+  reference_height: 1216
+  keyframe_width: 1344
+  keyframe_height: 768
+  ipadapter_preset: "PLUS (high strength)"
+  ipadapter_weight: 0.65
+
+# Image-to-video: Wan 2.2 TI2V 5B, sized for 8 GB VRAM.
+video:
+  enabled: true             # false = every shot is a still with a slow pan/zoom
+  workflow: image_to_video_wan22_5b
+  unet: wan2.2_ti2v_5B_fp16.safetensors
+  text_encoder: umt5_xxl_fp8_e4m3fn_scaled.safetensors
+  vae: wan2.2_vae.safetensors
+  width: 640
+  height: 352
+  frames: 49                # 4n+1; 49 frames at 24 fps is about 2 seconds
+  fps: 24
+  steps: 20
+  cfg: 5.0
+  shift: 8.0
+  sampler: uni_pc
+  scheduler: simple
+  max_stretch: 2.0          # slow a clip down at most 2x to fill its shot, else use a still
+  max_clips: 0              # 0 = no limit; e.g. 3 to try video on the first 3 shots only
+
+shots:
+  max_shots_per_scene: 10
+  min_seconds: 2.0
+  max_seconds: 8.0
+  words_per_second: 2.6     # estimates line length until TTS is added
+  line_padding: 0.6
+
+export:
+  ffmpeg: ffmpeg            # full path if FFmpeg is not on PATH
+  ffprobe: ffprobe
+  width: 1280
+  height: 720
+  fps: 24
+  crf: 20
+  preset: medium
+  subtitles: soft           # soft (selectable track), burn (drawn into the picture) or none
 
 gpu:
   free_comfyui_before_llm: true

@@ -1,0 +1,21 @@
+# Wan 2.2 TI2V 5B image-to-video (ComfyUI core nodes only).
+# Frames are saved as PNGs; the app turns them into a clip with FFmpeg.
+# Logical input -> node title and input name in the API-format JSON next to this file.
+inputs:
+  unet: {node: Video Model, input: unet_name}
+  text_encoder: {node: Text Encoder, input: clip_name}
+  vae: {node: Video VAE, input: vae_name}
+  shift: {node: Shift, input: shift}
+  positive: {node: Positive Prompt, input: text}
+  negative: {node: Negative Prompt, input: text}
+  start_image: {node: Start Image, input: image}
+  width: {node: Video Size, input: width}
+  height: {node: Video Size, input: height}
+  frames: {node: Video Size, input: length}
+  seed: {node: Sampler, input: seed}
+  steps: {node: Sampler, input: steps}
+  cfg: {node: Sampler, input: cfg}
+  sampler: {node: Sampler, input: sampler_name}
+  scheduler: {node: Sampler, input: scheduler}
+  prefix: {node: Save Frames, input: filename_prefix}
+required: [positive, start_image, seed]

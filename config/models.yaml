@@ -15,6 +15,12 @@ video:
     license: Apache-2.0
     commercial_ok: true
 
-image: {}
+image:
+  sd_xl_base_1.0.safetensors:
+    license: CreativeML Open RAIL++-M
+    commercial_ok: true
+  ip-adapter-plus_sdxl_vit-h.safetensors:
+    license: Apache-2.0 (check the model card)
+    commercial_ok: true
 tts: {}
 music: {}

@@ -196,6 +196,11 @@ mvgen story reject STORY_ID --stage plan   # clear a stage and its dependants
 
 ## 7. Roadmap
 
+**Status (Dec 2026):** stages 1–7, shot planning, references, keyframes, image-to-video
+clips and FFmpeg assembly are built. Dialogue timing is estimated from word count until
+TTS exists; episodes have subtitles and a silent audio track. Applying `kb_changes.json`
+to the canon is not built yet.
+
 1. **Foundation** (this code): config, KB import/check, SQLite, Ollama client,
    stages 1–7, gate 1, resume. Deliverable: an approved, continuity-checked screenplay.
 2. **Cast and change sets:** stage 8, `approve` applying `kb_changes.json`, CSV export.
