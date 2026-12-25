@@ -1,53 +1,43 @@
 import pytest
 
-from mvgen.kb import seed as kb_seed
-from mvgen.store import CANON, DRAFT
-
-
-def test_seed_is_idempotent(store):
-    assert kb_seed.is_seeded(store)
-    again = kb_seed.seed(store)
-    assert set(again.values()) == {0}
-    genres = store.reference("genres")
-    assert any(g["kind"] == "genre" for g in genres) and any(g["kind"] == "format" for g in genres)
-    assert store.db.worlds.count_documents({}) == 0  # worlds and characters are never seeded
-    assert store.db.characters.count_documents({}) == 0
 
 
 def test_ids_count_up(store):
     assert store.next_id("WORLD") == "WORLD_0001"
-    assert store.next_id("world") == "WORLD_0002"
+    assert store.next_id("WORLD") == "WORLD_0002"
     assert store.next_id("CHAR") == "CHAR_0001"
 
 
-def test_world_exists_check_by_id_or_name_and_draft_visibility(store):
-    store.insert_world({"world_id": "WORLD_0001", "name": "Lumen City", "canon_status": DRAFT,
-                        "created_by_story": "STORY_0001"})
-    assert store.find_world(name="lumen  city!", story_id="STORY_0001")["world_id"] == "WORLD_0001"
-    assert store.find_world(world_id="WORLD_0001", story_id="STORY_0001")
-    # another story cannot see this story's draft
-    assert store.find_world(name="Lumen City", story_id="STORY_0002") is None
-    assert store.worlds() == []
-    assert store.promote_drafts("STORY_0001") == (1, 0)
-    assert store.world("WORLD_0001")["canon_status"] == CANON
-    assert store.find_world(name="Lumen City", story_id="STORY_0002")
+def test_entities_round_trip_and_find_by_name(store):
+    w = store.insert("worlds", {"name": "Lumen", "status": "draft"})
+    assert w["world_id"] == "WORLD_0001" and store.world("WORLD_0001")["name"] == "Lumen"
+    p = store.insert("places", {"world_id": "WORLD_0001", "name": "Canal Market"})
+    assert store.find_by_name("places", "WORLD_0001", "canal  market!")["place_id"] == p["place_id"]
+    assert store.find_by_name("places", "WORLD_0002", "Canal Market") is None
+    store.set_vector("places", p["place_id"], [1.0, 2.0], "h")
+    assert "embedding" not in store.place(p["place_id"]) and store.embed_hash("places", p["place_id"]) == "h"
+    store.update("worlds", "WORLD_0001", {"status": "ready"}, unset=["name"])
+    assert store.world("WORLD_0001")["status"] == "ready" and "name" not in store.world("WORLD_0001")
 
 
-def test_character_exists_check_is_per_world(store):
-    store.insert_character({"character_id": "CHAR_0001", "name": "Mira Vale", "world_id": "WORLD_0001",
-                            "canon_status": CANON})
-    assert store.find_character(name="Mira Vale", world_id="WORLD_0001")["character_id"] == "CHAR_0001"
-    assert store.find_character(name="Mira Vale", world_id="WORLD_0002") is None
-    assert store.find_character(character_id="CHAR_0001")
+def test_locked_characters_refuse_look_changes(store):
+    from mvgen.store import IdentityLocked
+
+    store.insert("characters", {"world_id": "W", "name": "Mira", "appearance": "a"})
+    store.lock_character("CHAR_0001", {"front": "x"}, {})
+    with pytest.raises(IdentityLocked):
+        store.update_character("CHAR_0001", {"appearance": "b"})
+    store.update_character("CHAR_0001", {"personality": "kind"})  # not part of the look
+    store.unlock_character("CHAR_0001")
+    store.update_character("CHAR_0001", {"appearance": "b"})
 
 
-def test_delete_drafts_keeps_canon(store):
-    store.insert_character({"character_id": "CHAR_0001", "name": "A", "world_id": "W", "canon_status": CANON,
-                            "created_by_story": "S"})
-    store.insert_character({"character_id": "CHAR_0002", "name": "B", "world_id": "W", "canon_status": DRAFT,
-                            "created_by_story": "S"})
-    assert store.delete_drafts("S", "characters") == 1
-    assert store.character("CHAR_0001") and not store.character("CHAR_0002")
+def test_jobs_and_logs(store):
+    j = store.create_job("outline", "STORY_0001", "Write outline")
+    assert store.active_job("STORY_0001")["job_id"] == j
+    assert store.fail_stale_jobs() == 1 and store.job(j)["status"] == "failed"
+    store.log("stage", "keyframes", 12.345, "EP_0001", ok=True)
+    assert store.logs()[0]["seconds"] == 12.35
 
 
 def test_artifacts_round_trip_and_folders(store):
@@ -77,7 +67,7 @@ def test_lease_is_exclusive_and_released(store):
 
 
 def test_artifact_history_and_notes(store):
-    sid = store.create_story(1)
+    sid = "EP_0001"
     store.put_artifact(sid, "plan.json", {"v": 1})
     store.put_artifact(sid, "plan.json", {"v": 1})  # unchanged: no new version
     store.put_artifact(sid, "plan.json", {"v": 2})

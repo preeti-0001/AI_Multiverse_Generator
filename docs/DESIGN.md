@@ -1,238 +1,126 @@
-# AI Multiverse Video Generator — Design (v4)
+# AI Multiverse Generator — Design (v5)
 
-> A locally runnable AI storytelling and video production system that creates
-> interconnected stories, characters, environments, dialogue and complete video
-> episodes while keeping continuity across a shared multiverse.
+> A local studio for building worlds, writing stories in them, and turning each story's
+> episodes into 2–5 minute videos, on one laptop (RTX 4060 8 GB, 16 GB RAM, optional NPU).
 
-v3 moves the knowledge base and every story file to MongoDB, creates worlds and characters on demand with design sheets, gives each world one art style, and adds voices, music and burned-in subtitles. The changes from the original plan:
+v5 replaces the random "pick a genre and theme" pipeline with a flow the user drives from
+the web portal: **World → Story → Episode**. Every world, place, artifact and character is
+stored once and reused, and everything is shown as readable pages and forms, never as raw JSON.
 
-| Area | v1 | v2 |
+## 1. The flow
+
+```
+Worlds ── create a world: art style, magic, tech level, one-line idea (optional)
+  │        → the AI suggests name, summary, rules, calendar, factions, solar system,
+  │          planets, species, regions (kingdoms, countries…) and places
+  │        → you tick, edit or ask again for each section → Save
+  │
+  └─ World page: Map · Stories · Characters · Places & artifacts · About
+       │
+       └─ New story (in this world)
+            1. Outline     your words → the AI writes the outline + N episode summaries      [approve]
+            2. Cast        reuses world characters first; new ones are designed; characters
+                           from another world can transmigrate / reincarnate (new linked character) [approve]
+            3. Setting     reuses world places first; new places and artifacts only when needed  [approve]
+            4. Episodes    one per summary; "add episode" any time
+                 a. Script    scene outline (place, time, who wears which outfit) → each scene's
+                              action and dialogue → continuity check                     [approve]
+                 b. Render    designs (new outfits, places) → voices → shots → keyframes      [approve images]
+                              → key clips (video) + still shots (pan/zoom) → music → episode  [approve video]
+                 c. Publish   recap and lasting events go into memory
+```
+
+**Quick mode** (per story) accepts every step automatically; everything stays editable afterwards.
+
+## 2. Data (MongoDB)
+
+| Collection | One document per | Main fields |
 |---|---|---|
-| Source of truth | 7 CSVs "canonical", plus a per-story tracker | **MongoDB is canonical** for the knowledge base and every story file. Worlds and characters are created by stories as drafts and become canon when the episode is approved. |
-| Story selection | LLM picks world, genre, theme | **Python** picks by weighted random, avoiding recent combinations |
-| Screenplay | One long LLM call, 8K context | Premise → plan → scene list → **one scene per call**, free text then structured extraction |
-| JSON | Validate after the fact | **Ollama structured outputs** (schema from Pydantic), thinking off, retry once with the error |
-| Continuity | Checked after the final render | Checked **right after the screenplay**, before any GPU work. Hard rules in Python, soft notes from the LLM |
-| Audio | After video | **TTS before shot planning**; line length sets shot length |
-| Episode assembly | ComfyUI workflows | **Python + FFmpeg** on files. ComfyUI generates; it does not edit episodes |
-| GPU sharing | "One job at a time" rule | A **GPU guard** unloads Ollama before ComfyUI work and frees ComfyUI before LLM work |
-| First milestone | Full pipeline, 720p | 60–90 s, 3 scenes, 1–2 characters, 480p/16 fps upscaled at export, no lip-sync |
+| `worlds` | world | basics (style preset, magic, tech, idea), `mode` (realistic/stylized from the style), `visual_style`, summary, rules, calendar, factions, solar_system, planets, main/other species, **regions** (name, kind, terrain, map x/y), images, embedding |
+| `places` | place in a world | name, kind, region, description, `visual` (image prompt), map x/y, image, embedding |
+| `relics` | artifact (object) in a world | name, description, visual, owner, embedding |
+| `characters` | character | world, appearance, personality, voice, history, **wardrobe** (outfits, each with one image), `linked_from` (transmigrated/reincarnated from), identity (seed, locked face refs), voice reference, embedding |
+| `stories` | story | world, your idea, outline + episode plan, cast (character + role), setting (place and artifact IDs), step, approvals, quick mode, summary, embedding |
+| `episodes` | episode | story, number, summary, target minutes, **script** (scenes), continuity, status, recap, embedding |
+| `events` | lasting fact | death, injury, travel, reveal, meeting, gain, loss |
+| `jobs` | background job | kind, target, status, progress, error, seconds |
+| `logs` | timing record | job/stage/LLM/image timings for the Logs page |
+| `artifacts`, `stage_runs`, `items`, `notes`, `llm_cache`, `leases`, `counters` | render-pipeline bookkeeping (keyed by episode ID) |
 
+Images live in `assets_library/` (worlds, places, characters and outfits) and
+`stories/<EPISODE_ID>/` (keyframes, clips, audio, the final episode).
 
-### v4 changes
+### Vector memory
 
-| Area | v3 | v4 |
+Every world, place, artifact, character, story outline and episode recap gets an embedding
+from **`nomic-embed-text`** through Ollama, run on the CPU so the GPU stays free. The vector is
+stored in the document itself (no extra server). Search is a cosine similarity in Python, which
+is instant at this size (hundreds of items). Uses:
+
+- cast step: the world characters closest to the outline are offered first
+- setting step: the closest existing places are offered first, so a new place is made only when nothing fits
+- episode scripts: recaps of earlier episodes and the closest other stories in the world give the writer its memory
+
+If the embedding model is missing, everything still works; lists are just not ranked.
+
+### Summary first, details later (small model)
+
+`qwen3:4b` has a 16K context, so nothing is ever written in one big call:
+world core → cosmos → geography; story outline → episode summaries; episode → scene outline →
+one scene at a time (with the previous scene's ending and last lines). Each step sees short
+summaries of the earlier ones, never the full text. Published episodes leave a recap that later
+episodes read instead of the script.
+
+## 3. Video on 8 GB (a + c)
+
+A 3-minute episode is about 7 scenes and 40–60 shots. Rendering every shot with Wan 2.2 would take
+many hours, so:
+
+- **(a) Key shots only**: the storyboard marks the dramatic moments; about `video.key_shot_ratio`
+  (25 %) of shots become video clips. The rest are stills of the same quality with a slow pan or
+  zoom, timed to the dialogue.
+- **(c) Turbo model**: `video.fast` switches Wan 2.2 TI2V 5B to its 4-step Turbo checkpoint (same
+  workflow, a different model file, 4 steps, cfg 1).
+
+Consistency: each character's face portrait is locked once approved (IP-Adapter FaceID); each outfit
+has one reference image; each place has one reference image, which is used as the style image for
+every keyframe set there.
+
+## 4. Render pipeline (per episode)
+
+The proven stage runner (resume, input hashing, incremental media, LLM cache) runs once per episode:
+
+| Stage | Does | Gate |
 |---|---|---|
-| Story style | Any | `story.mode: realistic` (default): grounded cause and effect, no unexplained magic, natural dialogue, photoreal image prompts. `stylized` keeps v3 behaviour. |
-| Consistency | Each prompt got its own slice of canon | A **story bible** (fixed facts, IDs, ages, looks, beats) repeated verbatim in every scene/shot/check prompt; scene beats and `ends_with`; each scene written from the previous scene's real ending; `script.md` in one fixed line-numbered format |
-| Faces | Front view as IP-Adapter reference | Per-character identity seed and fixed appearance text; face portrait for close/medium shots, front for wide; **locked** at the designs gate (store refuses look changes) |
-| Review | 3 gates, approve or reject | 5 gates (world, cast, screenplay, designs, episode) with checklists ([REVIEW_PROTOCOL.md](REVIEW_PROTOCOL.md)); approve / **revise with notes** / edit / reject; drafts revised in place; artifact history |
-| Speed | Every re-run called the LLM again; whole folders re-made | LLM reply cache; storyboard before any GPU work (fewer GPU swaps); ComfyUI jobs queued ahead; incremental media items by fingerprint; stat-based hashing; parallel FFmpeg segments; `draft`/`final` profiles |
-| Interfaces | CLI | CLI and **web interface** (`mvgen web`, FastAPI) over one service layer; background runs in one worker; a MongoDB lease keeps runs one at a time |
+| `import` | approved script → screenplay, cast with outfits, places, story bible | |
+| `shot_plan` | LLM storyboard; marks key shots | |
+| `designs` | any missing character, outfit and place images | |
+| `voices`, `dialogue_audio` | Qwen3-TTS voice per character, every line spoken | |
+| `shots` | storyboard fitted to the real audio; picks video vs still | |
+| `keyframes` | one SDXL image per shot | **images** |
+| `clips`, `music` | Wan 2.2 clips for key shots; ACE-Step music per scene | |
+| `assemble` | FFmpeg: segments, mix, subtitles | **video** |
+| `publish` | recap + events into memory | |
 
----
+All LLM writing happens before ComfyUI starts, so the GPU switches between Ollama and ComfyUI as
+rarely as possible. With the NPU (Lemonade), there is no switching at all.
 
-## 1. Environment
+## 5. Interfaces
+
+- **Web portal** (`mvgen web`): FastAPI + server-rendered pages + htmx (vendored, no Node). Long work
+  runs as background jobs in one worker (one GPU); pages show live progress.
+- **CLI** (minimal): `init`, `doctor`, `web`, `episode run`, `unlock`, `export`.
+- **Logs page**: each job's and stage's time, LLM calls and cache hits, images and clips made.
+
+## 6. Environment
 
 | Item | Value |
 |---|---|
-| OS | Windows |
-| GPU | RTX 4060, 8 GB |
-| RAM | 16 GB (32 GB is the most valuable upgrade) |
-| App Python | 3.13 in its own venv |
-| ComfyUI | Separate install with its own embedded Python (portable build ships 3.13). Never install app packages into it. |
-| LLM runtime | Ollama, default model `qwen3:4b-instruct-2507` (non-thinking). Model is a config value; try 8B/14B quants since the LLM never shares the GPU with ComfyUI. |
-| Database | MongoDB Community (local service), `pymongo` |
-| External tools | FFmpeg on PATH |
-
-Two separate environments, pinned versions. Record the ComfyUI commit and each
-custom node's commit next to the workflows.
-
----
-
-## 2. Knowledge base (MongoDB)
-
-### 2.1 Storage
-
-MongoDB is the single source of truth for text and structured data. Files on disk
-are only images, audio and video.
-
-| Collection | Holds |
-|---|---|
-| `worlds` | One document per world (fields below), `canon_status` draft/canon, `created_by_story`, `images` |
-| `characters` | One document per character (fields below), `voice_reference` |
-| `genres` (`kind`: genre or format), `themes`, `start_ideas`, `story_planner`, `rules` | Built-in seed data (`src/mvgen/seed/seed.json`), editable |
-| `events` | Lasting facts per story: death, injury, travel, reveal, meeting, gain, loss |
-| `stories` | One per story: seed, status, world, genre, theme, title |
-| `artifacts` | Every story file (`plan.json`, `screenplay.json`, `premise.md`, …) as `{story_id, name, content, hash}` |
-| `stage_runs` | Stage status, input hash, attempts, errors |
-| `counters`, `meta` | ID sequences; narrator voice; seed marker |
-
-Image folders: `assets_library/worlds/<WORLD_ID>/`, `assets_library/characters/<CHAR_ID>/`,
-`assets_library/narrator/`. Per-story media: `stories/<STORY_ID>/`.
-
-### 2.2 Worlds: check, then create
-
-1. Python decides whether the story uses an existing canon world (weighted, avoiding
-   recent ones) or asks for a new one (`story.new_world_chance`; always new while no
-   canon world exists).
-2. The model proposes a world (`WorldChoice`). It is looked up by ID, then by name. If it
-   exists, it is reused.
-3. Otherwise the model designs it (`WorldDesign`): description, era, current year and
-   calendar, technology, magic, rules, forbidden terms, 2–6 key locations, **one visual
-   style**, allowed genres, star system (stars, planets, the one home world and its
-   moons), the main intelligent species, and 1–4 other species (status: dominant,
-   common, rare, rumoured or extinct). Saved as a draft.
-4. The `world_design` stage renders three views (star system, home planet from orbit,
-   surface) and one image per species. The surface view becomes the world's style image.
-
-### 2.3 Characters: check, then create
-
-The plan names 1–2 characters. Each is looked up by ID, then by name inside the world.
-Missing ones are designed by the model (`CharacterDesign`: species, birth year, appearance,
-clothing, 5 outfits, personality, voice, relationships, history, timeline position) and
-saved as drafts with `original_id` for alternate selves. The `character_design` stage
-renders front, side, face portrait, full-body portrait and the 5 outfits; every view
-after the front uses the front image as an IP-Adapter reference.
-
-### 2.4 Draft and canon
-
-New worlds and characters are drafts owned by their story. Other stories can't see them.
-Rejecting the world or cast stage deletes them. Publishing (after the episode is
-approved) makes them canon, records the story's events, and marks deaths.
-
-### 2.5 Continuity rules
-
-Hard checks in Python: cast membership, speakers, dead characters, world-locked
-characters, forbidden terms per world, `requires_crossing` (travel events), and
-milestone limits. Guidance rules (global and per world) go to the model, whose notes
-are warnings.
-
----
-
-## 3. Pipeline
-
-| # | Stage | Engine | Output |
-|---|---|---|---|
-| 1 | selection | Python | `selection.json` |
-| 2 | world (check or create) | LLM | `world.json`, world document |
-| 3 | premise | LLM | `premise.md` |
-| 4 | plan | LLM | `plan.json` |
-| 5 | cast (check or create) | LLM | `cast.json`, character documents |
-| 6 | scene list | LLM | `scene_list.json` |
-| 7 | screenplay (one scene per call) | LLM | `scenes/*`, `screenplay.json` |
-| 8 | continuity → **gate: screenplay** | Python + LLM | `continuity_report.json` |
-| 9 | world design | ComfyUI | world images, `world_design.json` |
-| 10 | character design → **gate: designs** | ComfyUI | character images, `character_design.json` |
-| 11 | voices | ComfyUI (Qwen3-TTS) | `voice_reference.flac` per character, `voices.json` |
-| 12 | dialogue audio | ComfyUI (Qwen3-TTS) | one file per line, `line_timings.json` |
-| 13 | shots | LLM | `shots.json` (shot length fits the real line lengths) |
-| 14 | keyframes | ComfyUI (SDXL + IP-Adapter) | `assets/keyframes/*.png` at 1280×704 |
-| 15 | clips | ComfyUI (Wan 2.2 5B) | `videos/shots/*.mp4`, `clips.json` |
-| 16 | music | ComfyUI (ACE-Step 1.5) | `audio/music/*.flac`, `music.json` |
-| 17 | assemble → **gate: episode** | FFmpeg | `final/episode.mp4`, `subtitles.srt`, `final_report.json` |
-| 18 | publish | LLM + Python | events, drafts → canon, `kb_changes.json` |
-
-A stage re-runs only when its input hash changes (code version, prompts, settings,
-workflow files, upstream artifacts and media files).
-
-**Consistency measures.** One art style per world (style text, style image through
-IP-Adapter style transfer, optional per-world checkpoint). Characters keep their look
-through their front image. Video runs at Wan 2.2 5B's native 1280×704 with tiled VAE
-decoding, calm motion prompts and a negative prompt against morphing; clips stretched
-to fit a shot are frame-interpolated.
-
-**Audio and subtitles.** Lines are spoken with each character's own cloned voice; the
-mix places each line at its shot offset with music underneath, then a limiter.
-Subtitles use the real line timings, are cleaned of stage directions, never overlap,
-wrap to two lines, and are burned in by default.
-
-### 3.1 LLM calls
-
-- Structured calls pass `format` = JSON schema from the Pydantic model, `think: false`,
-  temperature 0–0.2. On validation failure: one retry with the error appended, then
-  the stage fails with the raw output saved.
-- Creative calls (premise, scene prose) are free text at temperature ~0.8, streamed.
-- Prompts include only the KB rows relevant to the story (selected world, its
-  characters, rules for them), never whole collections.
-- `num_ctx` defaults to 16384. The client estimates prompt size and refuses to send a
-  prompt that would be silently truncated.
-
-### 3.2 GPU guard
-
-One process-wide guard owns the GPU:
-
-- Before ComfyUI work: `POST /api/generate {"model": …, "keep_alive": 0}` to Ollama.
-- Before LLM work: `POST /free {"unload_models": true, "free_memory": true}` to ComfyUI.
-- Work is batched by stage (all LLM, then all TTS, then all images, then all video).
-
-### 3.3 ComfyUI workflows (Phase 3+)
-
-- API-format JSON in `workflows/`, plus a sidecar `*.inputs.yaml` mapping logical input
-  names (`prompt`, `seed`, `image`) to **node titles**, not numeric IDs.
-- Each job records workflow file hash, model names, seed and inputs.
-- Health-check ComfyUI before each job; restart and resubmit after a crash.
-- Clip check: frame count, not mostly black, motion above a threshold.
-
----
-
-## 4. Configuration
-
-- `.env` — machine-specific URLs (Ollama, ComfyUI, `MONGODB_URI`), never committed.
-- `config/settings.yaml` — everything else: models, temperatures, context size,
-  approval gates, selection weights, milestone limits.
-- `config/models.yaml` — every media model with `license` and `commercial_ok`.
-  With `publishable: true`, the pipeline refuses non-commercial models.
-
-All three load into one Pydantic settings object. Environment variables override YAML.
-
----
-
-## 5. CLI
-
-```
-mvgen init                      # folders, MongoDB indexes, seed data
-mvgen doctor                    # MongoDB, Ollama, FFmpeg, ComfyUI nodes and models
-mvgen kb worlds | characters [--world ID] | show ID | export | seed [--force]
-mvgen story new [--seed N]      # create a story and run stages up to the first gate
-mvgen story run STORY_ID        # resume from the last completed stage
-mvgen story status | list | export STORY_ID
-mvgen story show STORY_ID plan.json
-mvgen story put STORY_ID plan.json FILE    # replace a story file; later stages re-run
-mvgen story approve STORY_ID [--force]     # pass the current gate
-mvgen story reject STORY_ID --stage plan   # clear a stage and its dependants (deletes its drafts)
-```
-
----
-
-## 6. First milestone
-
-| Item | Target |
-|---|---|
-| Length | 60–90 seconds, 3 scenes |
-| Cast | 1 world, 1–2 characters, 1 character per shot |
-| Speech | Narration + off-screen / over-the-shoulder dialogue, no lip-sync |
-| Video | 1280×704, 24 fps, ~2 s clips (Wan 2.2 5B native size), 720p export |
-| Models | SDXL + IP-Adapter, Wan 2.2 5B, Qwen3-TTS, ACE-Step 1.5 |
-| Done when | A story re-runs and resumes from any stage without regenerating approved assets |
-
-## 7. Roadmap
-
-**Status (Dec 2026):** the whole pipeline is built: MongoDB knowledge base, world and
-character creation with design sheets, one art style per world, voices, music,
-keyframes, clips, assembly with burned-in subtitles, and publishing to canon.
-
-Next:
-1. Tune on the real machine: IP-Adapter weights, clip timing per GPU minute, voice quality.
-2. Lip-sync for on-screen lines.
-3. Upscaling and frame interpolation for smoother motion.
-4. Automation: queue several stories, dashboard.
-
-Track minutes of usable video per GPU hour and re-roll rate per shot type from stage 6 on.
-
-## 8. Licensing
-
-Every model carries a licence entry. Wan 2.2 is Apache 2.0; LTX-2 uses a
-conditional community licence; Qwen3-TTS is Apache 2.0 and
-ACE-Step 1.5 is MIT; some image models (e.g. FLUX.1-dev) are non-commercial. Only clone voices you own or have rights to. Disclose
-realistic synthetic content where a platform requires it.
+| OS | Windows 11 |
+| GPU | RTX 4060 Laptop, 8 GB |
+| LLM | Ollama `qwen3:4b` (or Lemonade on an XDNA 2 NPU) |
+| Embeddings | Ollama `nomic-embed-text` on the CPU |
+| Images | SDXL + IP-Adapter Plus + FaceID (ComfyUI) |
+| Video | Wan 2.2 TI2V 5B (Turbo optional) |
+| Audio | Qwen3-TTS, ACE-Step 1.5 |
+| Database | MongoDB Community |

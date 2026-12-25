@@ -26,6 +26,18 @@ llm:
   keep_alive: 30m           # keep the model loaded between calls
   cache: true               # identical prompts reuse the stored reply (reject a stage for a fresh one)
 
+# Story writing on an AMD Ryzen AI NPU through Lemonade Server (README: "NPU (optional)").
+# auto: used only when the laptop has a supported NPU (XDNA 2, Ryzen AI 300 series) AND Lemonade
+# is running with an NPU model; anything else falls back to Ollama above. Then ComfyUI keeps the GPU.
+npu:
+  enabled: auto             # auto | true (skip the hardware check) | false (always Ollama)
+  server_urls:              # tried in order: current Lemonade, then older releases
+    - http://localhost:13305/v1
+    - http://localhost:8000/api/v1
+  model: ""                 # blank: the first NPU model Lemonade lists
+  json_mode: true           # response_format json_object on structured calls
+  probe_timeout: 2
+
 comfyui:
   base_url: http://127.0.0.1:8188
   workflows: workflows
@@ -41,29 +53,32 @@ gpu:
   free_comfyui_before_llm: true
   unload_llm_before_comfyui: true
 
-story:
-  mode: realistic           # realistic: grounded cause-and-effect story, photoreal images. stylized: anything goes
-  max_scenes: 3
-  min_scenes: 2
-  max_characters: 2
-  max_dialogue_lines_per_scene: 6
-  target_seconds: 90
-  recent_window: 5
-  repeat_penalty: 0.25
-  new_world_chance: 0.3     # once worlds exist, how often a story asks for a brand-new world
-  max_context_characters: 12
-  max_context_events: 30
+# Vector memory: every world, place, artifact, character, story and episode recap is embedded
+# and the vector is stored in its MongoDB document. Run `ollama pull nomic-embed-text` once.
+embed:
+  enabled: true
+  model: nomic-embed-text
+  on_cpu: true              # keeps the GPU free for ComfyUI
 
-# Human review gates (docs/REVIEW_PROTOCOL.md). At each one: approve, revise with notes, edit or reject.
+episode:
+  default_minutes: 3        # 2-5 minutes per episode
+  seconds_per_scene: 25     # 3 minutes = about 7 scenes
+  min_scenes: 3
+  max_scenes: 12
+  max_dialogue_lines_per_scene: 8
+  max_characters_per_story: 6
+  default_episodes: 4
+  context_items: 12         # ranked characters/places shown to a prompt
+  recap_episodes: 6
+
+# Review gates inside an episode's render (the story steps and the script are approved in the web
+# portal). A story in quick mode skips every gate; everything stays editable afterwards.
 approvals:
-  world: true               # a newly designed world (reused canon worlds pass on their own)
-  cast: true                # newly designed characters (reused canon characters pass on their own)
-  screenplay: true          # script, continuity report and shot plan
-  designs: true             # world and character images; approving locks every character's face
-  episode: true             # before the story's worlds, characters and events become canon
+  images: true              # keyframes, new outfits and places, before any video is made
+  video: true               # the finished episode, before it is published
 
-# Images (SDXL). Every image in a world uses that world's art style:
-# its visual_style text plus its style image through IP-Adapter.
+# Images (SDXL). Every image in a world uses that world's art style (chosen from a preset when the
+# world is made): its visual_style text plus its style image through IP-Adapter.
 image:
   # For realistic mode a photoreal SDXL checkpoint (e.g. RealVisXL) gives far better faces than the base model.
   checkpoint: sd_xl_base_1.0.safetensors   # a world can override this with its own "checkpoint"
@@ -113,7 +128,14 @@ video:
   negative: "morphing, warping, flicker, jitter, changing face, identity change, distorted face, extra limbs, blurry, low quality, text, watermark, sudden cuts, fast motion"
   motion_suffix: "subtle natural motion, stable camera, consistent character, same face throughout"
   max_stretch: 2.0
-  max_clips: 0
+  max_clips: 0              # 0 = no limit
+  key_shot_ratio: 0.25      # share of shots animated; the rest are stills with a slow pan/zoom
+  # Wan 2.2 TI2V 5B Turbo: 4 steps instead of 20, same workflow. Download a ComfyUI build of
+  # Wan2.2-TI2V-5B-Turbo into models/diffusion_models and set fast: true (docs/COMFYUI_SETUP.md).
+  fast: false
+  fast_unet: Wan2_2-TI2V-5B-Turbo_fp16.safetensors
+  fast_steps: 4
+  fast_cfg: 1.0
 
 # Audio: Qwen3-TTS (voice design + cloning) and ACE-Step 1.5 music, both through ComfyUI.
 audio:
@@ -132,7 +154,7 @@ audio:
   gap_between_lines: 0.35
 
 shots:
-  max_shots_per_scene: 4
+  max_shots_per_scene: 6
   min_seconds: 2.0
   max_seconds: 8.0
   words_per_second: 2.6     # only used when TTS is off

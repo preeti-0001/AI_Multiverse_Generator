@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% block title %}New world · Multiverse Studio{% endblock %}
+{% block body %}
+<p class="crumbs"><a href="/">Worlds</a> / new</p>
+<section class="hero"><div>
+  <h1>Create a world</h1>
+  <p class="lead">Choose a look, how much magic there is, and the technology level. The AI then suggests a name, rules, calendar, factions, solar system, planets, species and a map, and you keep, edit or ask again for each part.</p>
+</div></section>
+{% set swatches = {'photoreal': 'linear-gradient(90deg,#5b6b73,#c9b79c,#2e3b40)', 'anime': 'linear-gradient(90deg,#ff8fb1,#7ec8ff,#ffe27a)', 'painted_anime': 'linear-gradient(90deg,#9cd3a8,#f6e3a1,#8fc3e8)', 'animated_3d': 'linear-gradient(90deg,#ffb35c,#6fd0ff,#b07cff)', 'comic': 'linear-gradient(90deg,#111,#e63946,#f1c40f)', 'watercolor': 'linear-gradient(90deg,#c8dbe8,#efd9c6,#d8e8c8)', 'oil': 'linear-gradient(90deg,#4a2f1d,#b8863b,#2d3b2a)', 'dark_fantasy': 'linear-gradient(90deg,#1d1f24,#4b4f58,#6b5a3e)', 'pixel': 'repeating-linear-gradient(90deg,#3b5dc9 0 10px,#41a6f6 10px 20px,#73eff7 20px 30px)'} %}
+<form method="post" action="/worlds/new" class="stack">
+  <div class="panel">
+    <h2>1. Art style</h2>
+    <p class="small muted">Every picture and video in this world uses this look. Photoreal worlds also get grounded, realistic stories.</p>
+    <div class="tiles">
+      {% for s in presets.ART_STYLES %}
+      <label class="tile style" style="--sw: {{ swatches.get(s.key, '#ddd') }}"><input type="radio" name="art_style" value="{{ s.key }}" {% if loop.first %}checked{% endif %}>
+        <strong>{{ s.label }}</strong><span>{{ s.hint }}</span></label>
+      {% endfor %}
+    </div>
+    <label>Anything to add to the look? (optional)</label>
+    <input name="art_style_note" placeholder="e.g. cold blue light, misty, art-nouveau shapes">
+  </div>
+  <div class="panel">
+    <h2>2. Magic</h2>
+    <div class="tiles">
+      {% for m in presets.MAGIC_LEVELS %}
+      <label class="tile"><input type="radio" name="magic" value="{{ m.key }}" {% if m.key == 'none' %}checked{% endif %}>
+        <strong>{{ m.label }}</strong><span>{{ m.text }}</span></label>
+      {% endfor %}
+    </div>
+    <label>About the magic (optional)</label>
+    <input name="magic_note" placeholder="e.g. magic comes from singing; every spell costs a memory">
+  </div>
+  <div class="panel">
+    <h2>3. Technology</h2>
+    <div class="tiles">
+      {% for t in presets.TECH_LEVELS %}
+      <label class="tile"><input type="radio" name="tech" value="{{ t.key }}" {% if t.key == '1800s' %}checked{% endif %}>
+        <strong>{{ t.label }}</strong><span>{{ t.text }}</span></label>
+      {% endfor %}
+    </div>
+    <div class="f2">
+      <div><label>For "Two-sided": the second society's level</label>
+        <select name="tech_second"><option value="">(choose)</option>
+          {% for t in presets.TECH_LEVELS if t.key != 'two_sided' %}<option value="{{ t.key }}">{{ t.label }}</option>{% endfor %}
+        </select></div>
+      <div><label>About the technology (optional)</label><input name="tech_note" placeholder="e.g. airships but no guns"></div>
+    </div>
+  </div>
+  <div class="panel">
+    <h2>4. Your idea (optional)</h2>
+    <div class="f2">
+      <div><label>A first detail or idea</label><textarea name="idea" placeholder="e.g. a world of floating islands where rain is sacred"></textarea></div>
+      <div><label>A name, if you already have one</label><input name="name" placeholder="leave empty and the AI suggests three"></div>
+    </div>
+  </div>
+  <div class="bar"><div class="actions"><button class="primary">Suggest the details →</button><span class="small muted">Takes a minute or two with a local model.</span></div></div>
+</form>
+{% endblock %}

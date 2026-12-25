@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}{{ p.name }} · {{ w.name }}{% endblock %}
+{% block body %}
+{% set img = (p.images or {}).get('main') %}
+<p class="crumbs"><a href="/">Worlds</a> / <a href="/worlds/{{ w.world_id }}?tab=places">{{ w.name }}</a> / {{ p.name }}</p>
+<section class="hero"><div><h1>{{ p.name }}</h1><p class="lead">{{ p.kind }} in {{ p.region }}</p></div></section>
+<div class="cols-2-1">
+  <div class="stack">
+    {% if img is present %}<img class="portrait" src="{{ img|media }}" alt="{{ p.name }}">{% else %}<div class="panel tint">No picture yet.</div>{% endif %}
+    <form method="post" action="/places/{{ p.place_id }}"><button name="action" value="draw">↻ Redraw the picture</button></form>
+    <div class="panel">
+      <h2>Edit</h2>
+      <form method="post" action="/places/{{ p.place_id }}">
+        <div class="f3"><div><label>Name</label><input name="p-name" value="{{ p.name }}"></div><div><label>Kind</label><input name="p-kind" value="{{ p.kind }}"></div>
+          <div><label>Region</label><select name="p-region">{% for r in w.regions %}<option {% if r.name == p.region %}selected{% endif %}>{{ r.name }}</option>{% endfor %}</select></div></div>
+        <label>What happens here</label><textarea name="p-description">{{ p.description }}</textarea>
+        <label>How it looks (used for its picture)</label><textarea name="p-visual">{{ p.visual }}</textarea>
+        <div class="f4"><div><label>Map x</label><input type="number" name="p-x" value="{{ p.x }}"></div><div><label>Map y</label><input type="number" name="p-y" value="{{ p.y }}"></div></div>
+        <p><button class="primary">Save</button></p>
+      </form>
+    </div>
+  </div>
+  <div class="stack">
+    <div class="mapwrap">{{ map_svg|safe }}</div>
+    <div class="panel"><h2>Used in</h2>
+      <ul class="clean">{% for e in used %}<li><a href="/episodes/{{ e.episode_id }}">Episode {{ e.n }}: {{ e.title }}</a></li>{% else %}<li class="empty">No episode uses it yet.</li>{% endfor %}</ul></div>
+  </div>
+</div>
+{% endblock %}

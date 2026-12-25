@@ -1,67 +1,62 @@
 {% extends "base.html" %}
-{% block title %}{{ character.name }} · Multiverse Studio{% endblock %}
+{% import "_macros.html" as m %}
+{% block title %}{{ c.name }} · {{ w.name }}{% endblock %}
 {% block body %}
-{% set c = character %}
-{% set ident = c.identity or {} %}
-<p class="crumbs"><a href="/">Worlds</a> / <a href="/worlds/{{ c.world_id }}">{{ world.name if world else c.world_id }}</a> / {{ c.character_id }}</p>
-<section class="hero">
-  <div>
-    <h1>{{ c.name }} <span class="pill {{ c.canon_status }}">{{ c.canon_status }}</span>
-      {% if ident.get('locked') %}<span class="pill locked">look locked</span>{% endif %}</h1>
-    <p class="muted">{{ c.character_id }} · {{ c.role }} · {{ c.species }} · born {{ c.birth_year }} · {{ c.status }}
-      {% if c.original_id %}· alternate of <a href="/characters/{{ c.original_id }}">{{ c.original_id }}</a>{% endif %}</p>
-  </div>
-  {% if ident.get('locked') %}
-  <form method="post" action="/characters/{{ c.character_id }}/unlock" onsubmit="return confirm('Unlock? New design images will show a different face.')">
-    <button>Unlock look</button>
-  </form>
-  {% endif %}
-</section>
-
 {% set imgs = c.images or {} %}
-<div class="gallery">
-  {% for key in ['portrait_face', 'front', 'side', 'portrait_full_body', 'outfit_1', 'outfit_2', 'outfit_3', 'outfit_4', 'outfit_5'] %}
-  {% if imgs.get(key) is present %}
-  <figure class="{% if key in (ident.get('refs') or {}) %}ref{% endif %}">
-    <a href="{{ imgs[key]|media }}"><img src="{{ imgs[key]|media }}" alt="{{ key }}" loading="lazy"></a>
-    <figcaption>{{ key }}{% if key in (ident.get('refs') or {}) %} · identity reference{% endif %}</figcaption>
-  </figure>
-  {% endif %}
-  {% endfor %}
+{% set locked = (c.identity or {}).locked %}
+<p class="crumbs"><a href="/">Worlds</a> / <a href="/worlds/{{ w.world_id }}?tab=characters">{{ w.name }}</a> / {{ c.name }}</p>
+<section class="hero">
+  <div><h1>{{ c.name }} {% if c.status == 'dead' %}<span class="pill dead">dead</span>{% endif %}{% if locked %}<span class="pill locked" title="the face is locked: every picture follows the approved portrait">face locked</span>{% endif %}</h1>
+    <p class="lead">{{ c.role }} · {{ c.species }} · {{ c.gender }} · age {{ c.age }}</p>
+    {% for dir, other, kind in links %}{% if other %}
+    <p class="small">{% if dir == 'from' %}{{ kind|capitalize }} from {% else %}{{ kind|capitalize }} into another world as {% endif %}{{ m.chip_char(other) }}</p>
+    {% endif %}{% endfor %}
+  </div>
+  <div class="actions">
+    <form method="post" action="/characters/{{ c.character_id }}"><button name="action" value="draw">Draw missing pictures</button></form>
+    {% if locked %}<form method="post" action="/characters/{{ c.character_id }}" onsubmit="return confirm('Unlocking lets the face change on the next drawing. Continue?')"><button name="action" value="unlock">Unlock face</button></form>
+    {% else %}<form method="post" action="/characters/{{ c.character_id }}"><input type="hidden" name="force" value="1"><button name="action" value="draw">↻ Redraw everything</button></form>{% endif %}
+  </div>
+</section>
+<div class="cols-2-1">
+  <div class="stack">
+    <div class="cols">
+      {% for key, label in [('portrait_face', 'Face'), ('front', 'Full body')] %}
+      <figure style="margin:0">{% if imgs.get(key) is present %}<img class="portrait" src="{{ imgs[key]|media }}" alt="{{ label }}">{% else %}<div class="panel tint">{{ label }}: not drawn yet</div>{% endif %}<figcaption class="small muted">{{ label }}</figcaption></figure>
+      {% endfor %}
+    </div>
+    <div class="panel">
+      <h2>Wardrobe</h2>
+      <p class="small muted">Each outfit has one picture; every shot of {{ c.name }} in that outfit follows it.</p>
+      <div class="wardrobe">
+        {% for o in c.wardrobe or [] %}
+        <figure>{% if o.image is present %}<img src="{{ o.image|media }}" alt="{{ o.name }}">{% else %}<div class="ph">not drawn yet</div>{% endif %}
+          <figcaption><strong>{{ o.name }}</strong><br><span class="muted">{{ o.description }}</span></figcaption></figure>
+        {% endfor %}
+      </div>
+      <form method="post" action="/characters/{{ c.character_id }}" class="ask"><input name="o-name" placeholder="new outfit name" style="max-width:12rem"><input name="o-description" placeholder="clothing only, e.g. a long grey wool coat and boots"><button name="action" value="outfit">＋ Add</button></form>
+    </div>
+    <div class="panel">
+      <h2>Profile</h2>
+      <form method="post" action="/characters/{{ c.character_id }}">
+        <div class="f4"><div><label>Name</label><input name="c-name" value="{{ c.name }}" {% if locked %}readonly{% endif %}></div><div><label>Role</label><input name="c-role" value="{{ c.role }}"></div>
+          <div><label>Species</label><input name="c-species" value="{{ c.species }}" {% if locked %}readonly{% endif %}></div><div class="f2"><div><label>Gender</label><input name="c-gender" value="{{ c.gender }}"></div><div><label>Age</label><input type="number" name="c-age" value="{{ c.age }}"></div></div></div>
+        <label>Appearance (face and body){% if locked %} — locked{% endif %}</label><textarea name="c-appearance" {% if locked %}readonly{% endif %}>{{ c.appearance }}</textarea>
+        <div class="f2"><div><label>Personality</label><textarea name="c-personality">{{ c.personality }}</textarea></div><div><label>Voice</label><textarea name="c-voice">{{ c.voice }}</textarea></div></div>
+        <label>History</label><textarea name="c-history">{{ c.history }}</textarea>
+        {% for o in c.wardrobe or [] %}
+        <div class="f2"><div><label>Outfit {{ o.outfit_id }} name</label><input name="o-{{ o.outfit_id }}-name" value="{{ o.name }}"></div><div><label>Clothing</label><input name="o-{{ o.outfit_id }}-description" value="{{ o.description }}"></div></div>
+        {% endfor %}
+        <p><button class="primary" name="action" value="save">Save</button></p>
+      </form>
+    </div>
+  </div>
+  <div class="stack">
+    <div class="panel"><h2>Stories</h2>
+      <ul class="clean">{% for s in appears %}<li><a href="/stories/{{ s.story_id }}">{{ s.title or s.story_id }}</a></li>{% else %}<li class="empty">Not in a story yet.</li>{% endfor %}</ul></div>
+    <div class="panel"><h2>What happened to them</h2>
+      <ul class="clean">{% for e in events %}<li><span class="pill">{{ e.kind }}</span> {{ e.detail }}</li>{% else %}<li class="empty">Nothing recorded yet.</li>{% endfor %}</ul></div>
+    {% if c.voice_reference %}<div class="panel"><h2>Voice</h2>{% if c.voice_reference.path is present %}<audio controls src="{{ c.voice_reference.path|media }}" style="width:100%"></audio>{% endif %}</div>{% endif %}
+  </div>
 </div>
-{% if c.voice_reference and c.voice_reference.path is present %}
-<p>Voice: <audio controls preload="none" src="{{ c.voice_reference.path|media }}"></audio></p>
-{% endif %}
-
-<div class="cols">
-  <section>
-    <h2>Look (fixed)</h2>
-    <p>{{ c.appearance }}</p>
-    <p class="muted small">Everyday clothing: {{ c.clothing }}</p>
-    <h2>Outfits</h2>
-    <ul>{% for o in c.outfits or [] %}<li><strong>{{ o.name }}</strong>: {{ o.description }}</li>{% endfor %}</ul>
-  </section>
-  <section>
-    <h2>Person</h2>
-    <dl class="facts">
-      <dt>Personality</dt><dd>{{ c.personality }}</dd>
-      <dt>Voice</dt><dd>{{ c.voice }}</dd>
-      <dt>History</dt><dd>{{ c.history }}</dd>
-      <dt>Now</dt><dd>{{ c.timeline_position }}</dd>
-      <dt>Relationships</dt><dd>{% for r in c.relationships or [] %}<a href="/characters/{{ r.character_id }}">{{ r.character_id }}</a> ({{ r.kind }}) {% endfor %}</dd>
-    </dl>
-  </section>
-</div>
-
-<h2>Stories</h2>
-<table class="list">
-  {% for s in stories if s %}
-  <tr><td><a href="/stories/{{ s.story_id }}">{{ s.story_id }}</a></td><td>{{ s.title or '' }}</td><td><span class="pill {{ s.status }}">{{ s.status }}</span></td></tr>
-  {% else %}<tr><td class="empty">None yet.</td></tr>{% endfor %}
-</table>
-<h2>Events</h2>
-<ol class="timeline">
-  {% for e in events %}<li><span class="pill">{{ e.kind }}</span> {{ e.detail }} <span class="muted small"><a href="/stories/{{ e.story_id }}">{{ e.story_id }}</a></span></li>
-  {% else %}<li class="empty">No recorded events yet.</li>{% endfor %}
-</ol>
 {% endblock %}

@@ -1,4 +1,0 @@
-character_id,name,world_id,original_id,status,appearance,personality,history
-CHAR_0001,Mira Vale,WORLD_001,,alive,"Short silver hair, red raincoat, prosthetic left hand","Curious, stubborn, kind","Courier who found a map of other worlds"
-CHAR_0002,Ash Mira,WORLD_002,CHAR_0001,alive,"Long silver braid, scarred cheek, leather cloak","Guarded, loyal","Mira's counterpart; spirit-tracker"
-CHAR_0003,Old Tomas,WORLD_001,,dead,"Bald, round glasses","Gentle mentor","Died in the Lumen blackout"

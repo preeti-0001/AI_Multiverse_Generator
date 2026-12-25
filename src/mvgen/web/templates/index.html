@@ -2,47 +2,25 @@
 {% block body %}
 <section class="hero">
   <div>
-    <h1>The multiverse</h1>
-    <p class="muted">{{ worlds|length }} worlds · {{ stories|length }} recent stories{% if busy %} · <span class="pill running">GPU busy: {{ busy.split('@')[0] }}</span>{% endif %}</p>
+    <h1>Your worlds</h1>
+    <p class="lead">Each world has its own look, map, places, characters and stories. Pick one, or create a new world from a few choices.</p>
   </div>
-  <form method="post" action="/stories" class="inline">
-    <input name="seed" placeholder="seed (optional)" size="14">
-    <button class="primary">New story</button>
-  </form>
 </section>
-
-<h2>Worlds</h2>
-{% if not worlds %}
-<p class="empty">No worlds yet. The first story creates one.</p>
-{% endif %}
 <div class="grid">
+  <a class="card new" href="/worlds/new">＋ Create a world</a>
   {% for w in worlds %}
-  <a class="card" href="/worlds/{{ w.world_id }}">
-    {% set img = (w.images or {}).get('view_3_surface') %}
-    {% if img is present %}<img src="{{ img|media }}" alt="{{ w.name }}" loading="lazy">{% else %}<div class="ph">no image yet</div>{% endif %}
+  {% set img = (w.images or {}).get('style') %}
+  <a class="card" href="/worlds/{{ w.world_id }}{% if w.status != 'ready' %}/setup{% endif %}">
+    {% if img is present %}<img src="{{ img|media }}" alt="" loading="lazy">{% else %}<div class="ph">{% if w.status == 'ready' %}picture not drawn yet{% else %}being designed…{% endif %}</div>{% endif %}
     <div class="card-body">
-      <div class="row"><strong>{{ w.name }}</strong><span class="pill {{ w.canon_status }}">{{ w.canon_status }}</span></div>
-      <div class="muted small">{{ w.world_id }} · {{ w.era }} · year {{ w.current_year }}</div>
-      <p class="small clamp">{{ w.description }}</p>
-      <div class="muted small">{{ w.characters }} characters · {{ w.stories }} stories</div>
+      <div class="row between"><h3>{{ w.name or 'New world' }}</h3>{% if w.status != 'ready' %}<span class="pill draft">draft</span>{% endif %}</div>
+      <div class="small muted">{{ presets.ART_STYLE_INDEX[(w.basics or {}).art_style].label if (w.basics or {}).art_style in presets.ART_STYLE_INDEX else '' }} ·
+        {{ presets.TECH_INDEX[(w.basics or {}).tech].label if (w.basics or {}).tech in presets.TECH_INDEX else '' }}</div>
+      <p>{{ (w.summary or (w.basics or {}).idea or '')[:150] }}{% if (w.summary or '')|length > 150 %}…{% endif %}</p>
+      {% if w.status == 'ready' %}<p class="tiny">{{ w.n_stories }} stories · {{ w.n_characters }} characters · {{ w.n_places }} places</p>{% endif %}
     </div>
   </a>
   {% endfor %}
 </div>
-
-<h2>Stories</h2>
-<table class="list">
-  <tr><th>Story</th><th>Title</th><th>World</th><th>Status</th><th>Updated</th></tr>
-  {% for s in stories %}
-  <tr>
-    <td><a href="/stories/{{ s.story_id }}">{{ s.story_id }}</a></td>
-    <td>{{ s.title or '' }}</td>
-    <td>{% if s.world_id %}<a href="/worlds/{{ s.world_id }}">{{ s.world_id }}</a>{% endif %}</td>
-    <td><span class="pill {{ s.status }}">{{ s.status }}</span></td>
-    <td class="muted small">{{ s.updated_at or s.created_at }}</td>
-  </tr>
-  {% else %}
-  <tr><td colspan="5" class="empty">No stories yet.</td></tr>
-  {% endfor %}
-</table>
+{% if not worlds %}<p class="empty">No worlds yet. Create your first one.</p>{% endif %}
 {% endblock %}

@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import yaml
 from dotenv import load_dotenv
@@ -42,6 +42,21 @@ class LLMConfig(BaseModel):
     cache: bool = True                   # identical prompts reuse the stored reply instead of calling Ollama
 
 
+class NPUConfig(BaseModel):
+    """Story writing on an AMD Ryzen AI NPU through Lemonade Server, when the laptop has one.
+
+    auto: used only if a supported NPU is found AND Lemonade is running with an NPU model;
+    otherwise Ollama, exactly as before. true: skip the hardware check (Lemonade must be running).
+    false: always Ollama.
+    """
+    enabled: Literal["auto"] | bool = "auto"
+    # Tried in order. 13305 + /v1 is current Lemonade; 8000 + /api/v1 is older releases.
+    server_urls: list[str] = Field(default_factory=lambda: ["http://localhost:13305/v1", "http://localhost:8000/api/v1"])
+    model: str = ""                      # blank: the first NPU model Lemonade lists
+    json_mode: bool = True               # send response_format json_object for structured calls
+    probe_timeout: float = 2.0           # seconds per URL when looking for Lemonade
+
+
 class ComfyUIConfig(BaseModel):
     base_url: str = "http://127.0.0.1:8188"
     workflows: str = "workflows"
@@ -59,27 +74,31 @@ class GPUConfig(BaseModel):
     unload_llm_before_comfyui: bool = True
 
 
-class StoryConfig(BaseModel):
-    mode: str = "realistic"            # realistic (grounded story, photoreal images) or stylized
-    max_scenes: int = 3
-    min_scenes: int = 2
-    max_characters: int = 2
-    max_dialogue_lines_per_scene: int = 6
-    target_seconds: int = 90
-    recent_window: int = 5
-    repeat_penalty: float = 0.25
-    new_world_chance: float = 0.3      # chance a story asks for a new world when canon worlds exist
-    max_context_characters: int = 12
-    max_context_events: int = 30
+class EmbedConfig(BaseModel):
+    """Vector memory: embeddings from Ollama, stored inside the MongoDB documents."""
+    enabled: bool = True
+    model: str = "nomic-embed-text"
+    on_cpu: bool = True                  # num_gpu 0: the GPU stays free for ComfyUI
+    timeout: float = 60
+
+
+class EpisodeConfig(BaseModel):
+    """Episode scripts and the story steps."""
+    default_minutes: float = 3.0         # 2-5 minutes per episode
+    seconds_per_scene: float = 25.0      # scenes = minutes * 60 / this
+    min_scenes: int = 3
+    max_scenes: int = 12
+    max_dialogue_lines_per_scene: int = 8
+    max_characters_per_story: int = 6
+    default_episodes: int = 4
+    context_items: int = 12              # how many ranked characters/places a prompt sees
+    recap_episodes: int = 6              # earlier-episode recaps an episode script sees
 
 
 class ApprovalsConfig(BaseModel):
-    """Human review gates, in pipeline order. See docs/REVIEW_PROTOCOL.md."""
-    world: bool = True                 # a newly designed world (reused canon worlds pass)
-    cast: bool = True                  # newly designed characters (reused canon characters pass)
-    screenplay: bool = True            # script, continuity report and shot plan
-    designs: bool = True               # world and character images; approving locks every face
-    episode: bool = True               # the finished video
+    """Review gates inside an episode's render. A story in quick mode skips them all."""
+    images: bool = True                  # keyframes, outfits and places before any video is made
+    video: bool = True                   # the finished episode, before it is published
 
 
 class ImageConfig(BaseModel):
@@ -109,7 +128,7 @@ class ImageConfig(BaseModel):
     faceid_v2_weight: float = 1.0        # PLUS V2 only: how closely the face structure is copied
     faceid_lora_strength: float = 0.6
     faceid_provider: str = "CPU"         # insightface runs here; CPU keeps the 8 GB GPU free
-    # story.mode realistic: added to every image prompt / negative prompt
+    # worlds in realistic mode: added to every image prompt / negative prompt
     realistic_style: str = (
         "photorealistic cinematic film still, live-action, natural light, realistic skin texture, "
         "35mm lens, shallow depth of field"
@@ -140,7 +159,25 @@ class VideoConfig(BaseModel):
     )
     motion_suffix: str = "subtle natural motion, stable camera, consistent character, same face throughout"
     max_stretch: float = 2.0
-    max_clips: int = 0
+    max_clips: int = 0                   # 0 = no limit
+    key_shot_ratio: float = 0.25         # share of shots animated; the rest are stills with pan/zoom
+    # Wan 2.2 TI2V 5B Turbo (4 steps). Same workflow, different model file. Used when fast is true.
+    fast: bool = False
+    fast_unet: str = "Wan2_2-TI2V-5B-Turbo_fp16.safetensors"
+    fast_steps: int = 4
+    fast_cfg: float = 1.0
+
+    @property
+    def run_unet(self) -> str:
+        return self.fast_unet if self.fast else self.unet
+
+    @property
+    def run_steps(self) -> int:
+        return self.fast_steps if self.fast else self.steps
+
+    @property
+    def run_cfg(self) -> float:
+        return self.fast_cfg if self.fast else self.cfg
 
 
 class AudioConfig(BaseModel):
@@ -162,7 +199,7 @@ class AudioConfig(BaseModel):
 
 
 class ShotConfig(BaseModel):
-    max_shots_per_scene: int = 4
+    max_shots_per_scene: int = 6
     min_seconds: float = 2.0
     max_seconds: float = 8.0
     words_per_second: float = 2.6        # only used when TTS is off
@@ -192,9 +229,11 @@ class Settings(BaseModel):
     paths: PathsConfig = Field(default_factory=PathsConfig)
     mongo: MongoConfig = Field(default_factory=MongoConfig)
     llm: LLMConfig = Field(default_factory=LLMConfig)
+    npu: NPUConfig = Field(default_factory=NPUConfig)
     comfyui: ComfyUIConfig = Field(default_factory=ComfyUIConfig)
     gpu: GPUConfig = Field(default_factory=GPUConfig)
-    story: StoryConfig = Field(default_factory=StoryConfig)
+    embed: EmbedConfig = Field(default_factory=EmbedConfig)
+    episode: EpisodeConfig = Field(default_factory=EpisodeConfig)
     approvals: ApprovalsConfig = Field(default_factory=ApprovalsConfig)
     image: ImageConfig = Field(default_factory=ImageConfig)
     video: VideoConfig = Field(default_factory=VideoConfig)
@@ -226,6 +265,9 @@ ENV_OVERRIDES = {
     "OLLAMA_BASE_URL": ("llm", "base_url"),
     "OLLAMA_MODEL": ("llm", "model"),
     "OLLAMA_CONTEXT": ("llm", "num_ctx"),
+    "EMBED_MODEL": ("embed", "model"),
+    "MVGEN_NPU": ("npu", "enabled"),
+    "LEMONADE_MODEL": ("npu", "model"),
     "COMFYUI_BASE_URL": ("comfyui", "base_url"),
     "MONGODB_URI": ("mongo", "uri"),
     "MONGODB_DATABASE": ("mongo", "database"),
@@ -280,5 +322,7 @@ def load_settings(root: Path | None = None, profile: str | None = None) -> Setti
         value = os.environ.get(env_key)
         if value:
             data.setdefault(section, {})[key] = value
+    if os.environ.get("LEMONADE_BASE_URL"):
+        data.setdefault("npu", {})["server_urls"] = [os.environ["LEMONADE_BASE_URL"]]
     models = _read_yaml(root / "config" / "models.yaml")
     return Settings(root=root, models=models, **data)

@@ -5,20 +5,22 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}Multiverse Studio{% endblock %}</title>
   <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/htmx.min.js" defer></script>
   {% block head %}{% endblock %}
 </head>
 <body>
   <header class="top">
-    <a class="brand" href="/">Multiverse Studio</a>
+    <a class="brand" href="/">Multiverse <span>Studio</span></a>
     <nav>
-      <a href="/">Worlds &amp; stories</a>
-      <a href="/api/docs">API</a>
+      <a href="/">Worlds</a>
+      <a href="/logs">Logs</a>
     </nav>
-    <span class="mode">mode: {{ mode }}{% if profile %} · profile: {{ profile }}{% endif %}</span>
+    <span class="meta">{{ llm_note }}{% if profile %} · profile {{ profile }}{% endif %}</span>
   </header>
   <main>
     {% if msg %}<div class="flash ok">{{ msg }}</div>{% endif %}
     {% if err %}<div class="flash bad">{{ err }}</div>{% endif %}
+    <div id="jobs" hx-get="/jobs/panel?targets={{ targets or '' }}&had=0" hx-trigger="load" hx-swap="outerHTML"></div>
     {% block body %}{% endblock %}
   </main>
 </body>

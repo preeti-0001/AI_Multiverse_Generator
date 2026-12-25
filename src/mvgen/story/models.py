@@ -4,147 +4,7 @@ from __future__ import annotations
 
 from pydantic import BaseModel, Field
 
-# ---- selection and worlds ----------------------------------------------------
-
-
-class Selection(BaseModel):
-    seed: int
-    genre_id: str
-    genre_name: str
-    theme_id: str
-    theme_name: str
-    format_id: str | None = None
-    format_name: str | None = None
-    start_idea_id: str | None = None
-    world_mode: str  # "existing" or "new"
-    world_hint_id: str | None = None  # existing world Python suggests when world_mode is "existing"
-
-
-class WorldChoice(BaseModel):
-    world_id: str = Field(description="ID of an existing world to reuse, or empty string for a new world")
-    world_name: str = Field(description="Name of the world (existing or new)")
-    concept: str = Field(description="For a new world: 2-3 sentences on what makes it distinctive")
-
-
-class Star(BaseModel):
-    name: str
-    description: str
-
-
-class Planet(BaseModel):
-    name: str
-    description: str
-    is_home_world: bool
-    moons: list[str]
-
-
-class StarSystem(BaseModel):
-    name: str
-    stars: list[Star]
-    planets: list[Planet]
-    description: str
-
-
-class Species(BaseModel):
-    name: str
-    status: str = Field(description="dominant, common, rare, rumoured or extinct")
-    description: str
-    appearance: str = Field(description="Visual description for an image")
-    culture: str
-
-
-class KeyLocation(BaseModel):
-    name: str
-    description: str
-
-
-class WorldDesign(BaseModel):
-    name: str
-    description: str
-    era: str
-    current_year: int = Field(description="The year stories currently take place, in the world's own calendar")
-    calendar: str = Field(description="How years are counted, e.g. 'Years after the Founding'")
-    technology: str
-    magic: str
-    rules: list[str] = Field(description="Laws of this world that stories must never break")
-    forbidden_terms: list[str] = Field(
-        description="Single words for things that must never appear in this world, e.g. electricity, guns"
-    )
-    key_locations: list[KeyLocation]
-    visual_style: str = Field(
-        description="One art style for everything in this world: medium, rendering, palette, lighting, mood"
-    )
-    allowed_genres: list[str] = Field(description="Genre IDs that suit this world")
-    star_system: StarSystem
-    main_species: Species
-    other_species: list[Species]
-
-
-# ---- plan and characters ------------------------------------------------------
-
-
-class PlanCharacter(BaseModel):
-    character_id: str = Field(description="Existing character ID from the cast list, or empty string for a new character")
-    name: str
-    role: str = Field(description="protagonist, antagonist, supporting, ...")
-    description: str = Field(description="For new characters: who they are, look and personality in one or two sentences")
-    alternate_of: str = Field(description="For an alternate version of an existing character in another world: that character's ID, else empty")
-
-
-class Plan(BaseModel):
-    title: str
-    logline: str
-    main_conflict: str
-    setting: str
-    characters: list[PlanCharacter]
-    beginning: str
-    turning_points: list[str]
-    climax: str
-    ending: str
-    connections: list[str] = Field(description="Links to existing characters, events or worlds")
-
-
-class Outfit(BaseModel):
-    name: str
-    description: str = Field(description="Clothing only, for an image prompt")
-
-
-class Relationship(BaseModel):
-    character_id: str
-    kind: str
-
-
-class CharacterDesign(BaseModel):
-    name: str
-    role: str
-    species: str
-    birth_year: int = Field(description="Year of birth in the world's calendar")
-    appearance: str = Field(description="Face, hair, body, skin, distinctive marks; no clothing")
-    clothing: str = Field(description="Everyday outfit")
-    outfits: list[Outfit] = Field(description="Exactly 5 different outfits")
-    personality: str
-    voice: str = Field(description="How they sound: gender, age, pitch, pace, accent, texture")
-    relationships: list[Relationship]
-    history: str
-    timeline_position: str = Field(description="Where they are in their life story when this episode starts")
-
-
-# ---- scenes ---------------------------------------------------------------------
-
-
-class SceneOutline(BaseModel):
-    scene_id: str = Field(description="SCENE_001, SCENE_002, ...")
-    title: str
-    beat: str = Field(description="The plan beat this scene shows: beginning, turning point, climax or ending")
-    location: str
-    time_of_day: str
-    character_ids: list[str]
-    summary: str = Field(description="2-3 sentences: what happens, and why (cause and effect)")
-    ends_with: str = Field(description="One sentence: the situation at the end, which the next scene starts from")
-
-
-class SceneList(BaseModel):
-    scenes: list[SceneOutline]
+# ---- scripts --------------------------------------------------------------------
 
 
 class DialogueLine(BaseModel):
@@ -156,6 +16,7 @@ class DialogueLine(BaseModel):
 
 class Scene(BaseModel):
     scene_id: str
+    place_id: str = ""
     location: str
     time_of_day: str
     character_ids: list[str]
@@ -167,6 +28,7 @@ class Scene(BaseModel):
     mood: str
     sound: str
     music: str = Field(default="", description="Mood and instruments for this scene's background music")
+    outfits: dict[str, str] = Field(default_factory=dict, description="character_id -> outfit_id in this scene")
 
 
 class Screenplay(BaseModel):
@@ -236,6 +98,7 @@ class ShotDraft(BaseModel):
     motion: str = Field(description="One small, slow movement during the shot, for the video prompt")
     line_indexes: list[int] = Field(description="Indexes of the dialogue lines spoken during this shot")
     duration_seconds: float
+    key_moment: bool = Field(default=False, description="true for the few most dramatic moments, which get animated")
 
 
 class ShotDraftList(BaseModel):
@@ -260,6 +123,8 @@ class Shot(BaseModel):
     shot_type: str
     character_id: str | None
     outfit: str | None = None
+    place_id: str = ""
+    key_moment: bool = False
     camera_move: str
     visual_description: str
     motion: str

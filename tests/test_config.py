@@ -28,7 +28,8 @@ def test_profiles_override_settings(project):
     from mvgen.config import load_settings
 
     base = load_settings(project)
-    assert base.story.mode == "realistic" and base.video.enabled and base.approvals.world
+    assert base.video.enabled and base.approvals.images and base.episode.default_minutes == 3
+    assert base.video.run_steps == base.video.steps and not base.video.fast
     draft = load_settings(project, profile="draft")
     assert draft.profile == "draft" and not draft.video.enabled and draft.image.steps == 16
     assert draft.image.checkpoint == base.image.checkpoint  # untouched values stay

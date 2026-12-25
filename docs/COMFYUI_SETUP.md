@@ -149,6 +149,24 @@ stable camera, and the negative prompt rules out morphing and face changes.
 A smaller fp8 version of the 5B model also exists in the community; if you use one,
 set `video.unet` to its file name.
 
+### Fast video (optional, `video.fast`)
+
+Only about a quarter of shots are animated (`video.key_shot_ratio: 0.25`); the rest are stills with a
+slow pan or zoom. To make those clips faster as well, `video.fast: true` swaps in a distilled ("Turbo")
+Wan 2.2 TI2V 5B checkpoint and samples with `video.fast_steps` (4) and `video.fast_cfg` (1.0).
+
+The 4-step Lightning/distill LoRAs are published only for the Wan 2.2 **14B** models
+([lightx2v/Wan2.2-Distill-Loras](https://huggingface.co/lightx2v/Wan2.2-Distill-Loras),
+[Wan2.2-Lightning](https://github.com/ModelTC/Wan2.2-Lightning)). For the 5B model the equivalent is a
+distilled Turbo checkpoint, for example
+[hum-ma/Wan2.2-TI2V-5B-Turbo-GGUF](https://huggingface.co/hum-ma/Wan2.2-TI2V-5B-Turbo-GGUF).
+
+- The workflow loads the model with the core **UNETLoader** node, so it needs a `.safetensors` file in
+  `ComfyUI\models\diffusion_models\`. Set `video.fast_unet` to its exact file name. The default
+  `Wan2_2-TI2V-5B-Turbo_fp16.safetensors` is a placeholder name.
+- A GGUF file needs the ComfyUI-GGUF custom node and its own loader node, which the workflow does not use yet.
+- `mvgen doctor` checks that the configured file is there.
+
 ## 4b. Voices (Qwen3-TTS)
 
 1. Install **ComfyUI-QwenTTS** (https://github.com/1038lab/ComfyUI-QwenTTS) with
@@ -169,6 +187,16 @@ https://huggingface.co/Comfy-Org/ace_step_1.5_ComfyUI_files/blob/main/checkpoint
 (see the [ComfyUI ACE-Step 1.5 guide](https://docs.comfy.org/tutorials/audio/ace-step/ace-step-v1-5)).
 ACE-Step 1.5 is MIT-licensed. The app makes one instrumental track per scene, mixed
 under the dialogue at `audio.music_volume` (0.22). Turn it off with `audio.music_enabled: false`.
+
+## 4d. Vector memory (nomic-embed-text, through Ollama)
+
+```powershell
+ollama pull nomic-embed-text
+```
+
+The embeddings run on the CPU (`embed.on_cpu: true`), so they never take GPU memory from ComfyUI. If the
+model is missing, the app still works with simple name matching. `mvgen doctor` checks it, and
+`mvgen reindex` embeds everything again.
 
 ## 5. FFmpeg
 
@@ -198,7 +226,7 @@ lists each missing node or file.
 - If a clip fails, that shot becomes a still and `final_report.json` says so. The
   episode still gets made.
 - If ComfyUI crashes, the app waits up to 3 minutes for it to come back, then resubmits.
-  If it doesn't come back, restart it and run `mvgen story run STORY_xxxx`; finished
+  If it doesn't come back, restart it and press **Render** on the episode page again (or run `mvgen episode run EP_xxxx`); finished
   images and clips are kept.
 
 ## Using your own workflow

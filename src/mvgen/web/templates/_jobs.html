@@ -1,0 +1,12 @@
+<div id="jobs" class="jobs" hx-get="/jobs/panel?targets={{ targets }}&had={{ 1 if jobs else 0 }}" hx-trigger="every 2s" hx-swap="outerHTML">
+  {% for j in jobs %}
+  <div class="job">
+    {% if j.status == 'running' %}<span class="spinner"></span>{% else %}<span class="pill queued">waiting</span>{% endif %}
+    <div><strong>{{ j.label }}</strong>{% if j.progress %} · <span>{{ j.progress }}</span>{% endif %}
+      {% if j.status == 'queued' %}<span class="small"> (starts when the job before it is done)</span>{% endif %}</div>
+  </div>
+  {% endfor %}
+  {% for j in failed %}
+  <div class="job failed"><strong>{{ j.label }} failed:</strong> <span>{{ j.error }}</span></div>
+  {% endfor %}
+</div>

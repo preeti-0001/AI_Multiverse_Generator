@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}Logs · Multiverse Studio{% endblock %}
+{% block body %}
+<section class="hero"><div><h1>Logs</h1><p class="lead">How long each job and render stage took, what failed, and how much the reply cache saved.</p></div></section>
+<div class="grid small" style="margin-bottom:1.2rem">
+  <div class="stat"><b>{{ logs|length }}</b><span>records shown</span></div>
+  <div class="stat"><b>{{ logs|selectattr('ok', 'equalto', false)|list|length }}</b><span>failed</span></div>
+  <div class="stat"><b>{{ cache }}</b><span>cached AI replies</span></div>
+  <div class="stat"><b>{{ 'on' if embed_ok else 'off' }}</b><span>vector memory</span></div>
+</div>
+{% if not embed_ok %}<div class="flash bad">Vector memory is off: run <code>ollama pull nomic-embed-text</code> and restart, so existing characters and places are ranked by relevance.</div>{% endif %}
+<div class="cols-2-1">
+  <div>
+    <div class="row"><h2 style="margin:0">Recent</h2>
+      <nav class="row small">{% for k, l in [('', 'all'), ('job', 'jobs'), ('stage', 'render stages')] %}<a href="?kind={{ k }}" {% if kind == k %}style="font-weight:700"{% endif %}>{{ l }}</a>{% endfor %}</nav></div>
+    <table class="list" style="margin-top:.6rem">
+      <tr><th>When</th><th>What</th><th>For</th><th>Time</th><th></th></tr>
+      {% for r in logs %}
+      <tr><td class="small muted">{{ r.at[5:16]|replace('T', ' ') }}</td><td>{{ r.label }}{% if r.error %}<div class="tiny" style="color:var(--bad)">{{ r.error }}</div>{% endif %}</td>
+        <td class="small">{{ r.target }}</td><td>{{ r.seconds|dur }}</td>
+        <td>{% if r.ok == false %}<span class="pill bad">failed</span>{% elif r.cache_hits %}<span class="pill ok" title="replies served from the cache">{{ r.cache_hits }} cached</span>{% endif %}</td></tr>
+      {% else %}<tr><td colspan="5" class="empty">Nothing yet.</td></tr>{% endfor %}
+    </table>
+  </div>
+  <div>
+    <h2 style="margin-top:0">Where the time goes</h2>
+    {% set most = (top[0][1].seconds if top else 1) or 1 %}
+    <div class="panel stack">
+      {% for label, t in top %}
+      <div><div class="row between small"><span>{{ label }} <span class="muted">×{{ t.n }}</span></span><span>{{ t.seconds|dur }}</span></div>
+        <div class="bar-h"><i style="width: {{ (100 * t.seconds / most)|round(1) }}%"></i></div></div>
+      {% else %}<p class="empty">Nothing yet.</p>{% endfor %}
+    </div>
+    <h2>Jobs</h2>
+    <ul class="clean panel">{% for j in jobs %}<li class="small"><span class="pill {{ j.status }}">{{ j.status }}</span> {{ j.label }} <span class="muted">{{ j.seconds|dur if j.seconds else '' }}</span>{% if j.error %}<div class="tiny" style="color:var(--bad)">{{ j.error }}</div>{% endif %}</li>{% else %}<li class="empty">No jobs yet.</li>{% endfor %}</ul>
+  </div>
+</div>
+{% endblock %}

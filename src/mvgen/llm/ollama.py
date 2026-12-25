@@ -53,6 +53,9 @@ class StructuredOutputError(LLMError):
 
 
 class OllamaClient:
+    backend = "ollama"
+    uses_gpu = True          # GpuGuard swaps the GPU between this client and ComfyUI only when True
+
     def __init__(self, cfg: LLMConfig, session: requests.Session | None = None, cache: ReplyCache | None = None):
         self.cfg = cfg
         self.http = session or requests.Session()
@@ -61,7 +64,7 @@ class OllamaClient:
         self.cache_hits = 0
 
     def _cache_key(self, kind: str, messages: list[Message], fmt: Any, temperature: float) -> str:
-        raw = json.dumps([kind, self.cfg.model, messages, fmt, temperature, self.cfg.num_predict, self.cache_salt],
+        raw = json.dumps([kind, self.model, messages, fmt, temperature, self.cfg.num_predict, self.cache_salt],
                          sort_keys=True, ensure_ascii=False)
         return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
@@ -78,6 +81,10 @@ class OllamaClient:
             self.cache.cache_put(key, reply)
 
     # ---- helpers -------------------------------------------------------
+    @property
+    def model(self) -> str:
+        return self.cfg.model
+
     @property
     def _url(self) -> str:
         return self.cfg.base_url.rstrip("/")
@@ -150,6 +157,14 @@ class OllamaClient:
         key = self._cache_key("chat", messages, fmt, temp) if fmt is None else ""
         if key and (hit := self._cached(key)) is not None:
             return hit
+        text = self._request(messages, temp, fmt, stream)
+        text = _THINK_RE.sub("", text).strip()
+        if key:
+            self._remember(key, text)
+        return text
+
+    def _request(self, messages: list[Message], temp: float, fmt: Any, stream: bool) -> str:
+        """One call to the server; returns the raw reply text."""
         payload = self._payload(messages, temp, fmt, stream)
         timeout = (self.cfg.connect_timeout, self.cfg.read_timeout)
         try:
@@ -174,9 +189,6 @@ class OllamaClient:
                 text = "".join(parts)
         except requests.RequestException as exc:
             raise LLMError(f"request to Ollama failed: {exc}") from exc
-        text = _THINK_RE.sub("", text).strip()
-        if key:
-            self._remember(key, text)
         return text
 
     def structured(

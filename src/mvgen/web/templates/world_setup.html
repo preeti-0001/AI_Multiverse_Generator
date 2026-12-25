@@ -1,0 +1,157 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m %}
+{% block title %}{{ w.name or 'New world' }} · setup{% endblock %}
+{% block body %}
+{% set busy = jobs|length > 0 %}
+{% set ready = w.status == 'ready' %}
+<p class="crumbs"><a href="/">Worlds</a> / {% if ready %}<a href="/worlds/{{ w.world_id }}">{{ w.name }}</a> / edit{% else %}new world{% endif %}</p>
+<section class="hero"><div>
+  <h1>{{ w.name or 'A new world' }} {% if not ready %}<span class="pill draft">draft</span>{% endif %}</h1>
+  <p class="lead">{% if ready %}Edit the world's details. Places are edited on the world's Places tab.{% else %}The AI's suggestions are below. <b>Untick</b> what you don't want, <b>edit</b> anything, add your own in the empty rows, or ask for a section again. Nothing is final until you save the world.{% endif %}</p>
+  <p class="small muted">{{ presets.basics_text(w.basics or {})|replace('\n', ' · ') }}</p>
+</div></section>
+
+{% if busy and not w.summary %}
+<div class="panel tint"><div class="row"><span class="spinner"></span><strong>The AI is designing your world.</strong> This page updates by itself.</div></div>
+{% else %}
+<form method="post" action="/worlds/{{ w.world_id }}/setup">
+  <input type="hidden" name="has_places" value="{{ '' if ready else '1' }}">
+
+  <div class="section">
+    <div class="row between"><h2>Name and summary</h2></div>
+    {% if w.name_options %}
+    <label>Pick a name, or write your own below</label>
+    <div class="namepick">
+      {% for n in w.name_options %}<label class="tile" style="padding:.45rem .8rem"><input type="radio" name="name_choice" value="{{ n }}" onchange="this.form.name.value=this.value" {% if n == w.name %}checked{% endif %}><strong>{{ n }}</strong></label>{% endfor %}
+    </div>
+    {% endif %}
+    <label>Name</label><input name="name" value="{{ w.name or '' }}">
+    <label>Summary</label><textarea name="summary" class="tall">{{ w.summary or '' }}</textarea>
+    {{ m.again('core', 'Suggest name, summary, rules, calendar and species again') }}
+  </div>
+
+  <div class="section">
+    <h2>Rules of this world</h2>
+    <p class="small muted">Laws every story must respect.</p>
+    {% for r in w.rules or [] %}
+    <div class="item">{{ m.tick('rules', loop.index0) }}<div><input name="rules-{{ loop.index0 }}-text" value="{{ r }}"></div></div>
+    {% endfor %}
+    {% set n = (w.rules or [])|length %}
+    <div class="item newrow">{{ m.newrow('rules', n) }}<span></span><div><input name="rules-{{ n }}-text" placeholder="＋ add a rule"></div></div>
+  </div>
+
+  <div class="cols">
+    <div class="section">
+      <h2>Calendar</h2>
+      {% set cal = w.calendar or {} %}
+      <div class="f2"><div><label>Years are counted as</label><input name="calendar-name" value="{{ cal.name or '' }}"></div>
+        <div><label>Current year</label><input name="calendar-current_year" type="number" value="{{ cal.current_year or '' }}"></div></div>
+      <label>Months, seasons, festivals</label><textarea name="calendar-description">{{ cal.description or '' }}</textarea>
+    </div>
+    <div class="section">
+      <h2>Main species</h2>
+      {% set sp = w.main_species or {} %}
+      <label>Name</label><input name="species-name" value="{{ sp.name or '' }}">
+      <label>Description</label><textarea name="species-description">{{ sp.description or '' }}</textarea>
+      <div class="f2"><div><label>Looks</label><textarea name="species-appearance">{{ sp.appearance or '' }}</textarea></div>
+        <div><label>Culture</label><textarea name="species-culture">{{ sp.culture or '' }}</textarea></div></div>
+    </div>
+  </div>
+
+  <div class="section">
+    <h2>Other species</h2>
+    {% for s in w.other_species or [] %}{% set i = loop.index0 %}
+    <div class="item">{{ m.tick('others', i) }}<div>
+      <div class="f2"><div><label>Name</label><input name="others-{{ i }}-name" value="{{ s.name }}"></div><div><label>Looks</label><input name="others-{{ i }}-appearance" value="{{ s.appearance }}"></div></div>
+      <div class="f2"><div><label>Description</label><textarea name="others-{{ i }}-description">{{ s.description }}</textarea></div><div><label>Culture</label><textarea name="others-{{ i }}-culture">{{ s.culture }}</textarea></div></div>
+    </div></div>
+    {% else %}<p class="empty">Only the main species lives here.</p>{% endfor %}
+    {% set n = (w.other_species or [])|length %}
+    <div class="item newrow">{{ m.newrow('others', n) }}<span></span><div class="f2"><input name="others-{{ n }}-name" placeholder="＋ add a species: name"><input name="others-{{ n }}-description" placeholder="description"></div></div>
+  </div>
+
+  <div class="section">
+    <div class="row between"><h2>Solar system and planets</h2></div>
+    {% set sun = w.solar_system or {} %}
+    <div class="f2"><div><label>System name</label><input name="sun-name" value="{{ sun.name or '' }}"></div>
+      <div><label>About it</label><input name="sun-description" value="{{ sun.description or '' }}"></div></div>
+    <h3 style="margin-top:1rem">Stars</h3>
+    {% for s in sun.stars or [] %}{% set i = loop.index0 %}
+    <div class="item">{{ m.tick('stars', i) }}<div class="f2"><input name="stars-{{ i }}-name" value="{{ s.name }}"><input name="stars-{{ i }}-description" value="{{ s.description }}"></div></div>
+    {% endfor %}
+    {% set n = (sun.stars or [])|length %}
+    <div class="item newrow">{{ m.newrow('stars', n) }}<span></span><div class="f2"><input name="stars-{{ n }}-name" placeholder="＋ add a star"><input name="stars-{{ n }}-description" placeholder="description"></div></div>
+    <h3 style="margin-top:1rem">Planets</h3>
+    {% for p in w.planets or [] %}{% set i = loop.index0 %}
+    <div class="item">{{ m.tick('planets', i) }}<div>
+      <div class="f3"><div><label>Name</label><input name="planets-{{ i }}-name" value="{{ p.name }}"></div>
+        <div><label>Moons (comma separated)</label><input name="planets-{{ i }}-moons" value="{{ (p.moons or [])|join(', ') }}"></div>
+        <div><label>Home world?</label><label class="inline"><input type="radio" name="home" value="{{ i }}" onclick="document.querySelectorAll('.homeflag').forEach(e=>e.value='0');this.parentNode.querySelector('.homeflag').value='1'" {% if p.is_home_world %}checked{% endif %}> stories happen here<input class="homeflag" type="hidden" name="planets-{{ i }}-home" value="{{ '1' if p.is_home_world else '0' }}"></label></div></div>
+      <label>Description</label><input name="planets-{{ i }}-description" value="{{ p.description }}">
+    </div></div>
+    {% endfor %}
+    {{ m.again('cosmos', 'Suggest the solar system again') }}
+  </div>
+
+  <div class="section">
+    <h2>Map: regions</h2>
+    <p class="small muted">Kingdoms, countries and lands of the home world. x runs west→east and y north→south (0–100). The map below redraws when you save.</p>
+    {% if map_svg %}<div class="mapwrap" style="margin-bottom:1rem">{{ map_svg|safe }}</div>{% endif %}
+    {% for r in w.regions or [] %}{% set i = loop.index0 %}
+    <div class="item">{{ m.tick('regions', i) }}<div>
+      <div class="f4"><div><label>Name</label><input name="regions-{{ i }}-name" value="{{ r.name }}"></div>
+        <div><label>Kind</label><input name="regions-{{ i }}-kind" value="{{ r.kind }}"></div>
+        <div><label>Terrain</label>{{ m.terrain_select('regions-' ~ i ~ '-terrain', r.terrain) }}</div>
+        <div class="f2"><div><label>x</label><input type="number" name="regions-{{ i }}-x" value="{{ r.x }}"></div><div><label>y</label><input type="number" name="regions-{{ i }}-y" value="{{ r.y }}"></div></div></div>
+      <div class="f2"><div><label>Description</label><input name="regions-{{ i }}-description" value="{{ r.description }}"></div><div><label>Ruler</label><input name="regions-{{ i }}-ruler" value="{{ r.ruler }}"></div></div>
+    </div></div>
+    {% endfor %}
+    {% set n = (w.regions or [])|length %}
+    <div class="item newrow">{{ m.newrow('regions', n) }}<span></span><div class="f4"><input name="regions-{{ n }}-name" placeholder="＋ add a region"><input name="regions-{{ n }}-kind" placeholder="kingdom"><input type="number" name="regions-{{ n }}-x" placeholder="x"><input type="number" name="regions-{{ n }}-y" placeholder="y"></div></div>
+  </div>
+
+  <div class="section">
+    <h2>Factions</h2>
+    {% for f in w.factions or [] %}{% set i = loop.index0 %}
+    <div class="item">{{ m.tick('factions', i) }}<div>
+      <div class="f3"><div><label>Name</label><input name="factions-{{ i }}-name" value="{{ f.name }}"></div><div><label>Goal</label><input name="factions-{{ i }}-goal" value="{{ f.goal }}"></div><div><label>Based in</label><input name="factions-{{ i }}-region" value="{{ f.region }}"></div></div>
+      <label>Description</label><input name="factions-{{ i }}-description" value="{{ f.description }}">
+    </div></div>
+    {% endfor %}
+    {% set n = (w.factions or [])|length %}
+    <div class="item newrow">{{ m.newrow('factions', n) }}<span></span><div class="f2"><input name="factions-{{ n }}-name" placeholder="＋ add a faction"><input name="factions-{{ n }}-goal" placeholder="goal"></div></div>
+  </div>
+
+  {% if not ready %}
+  <div class="section">
+    <h2>Places</h2>
+    <p class="small muted">Specific places stories can be filmed in. Each gets one picture, reused by every story in this world.</p>
+    {% for p in w.draft_places or [] %}{% set i = loop.index0 %}
+    <div class="item">{{ m.tick('places', i) }}<div>
+      <div class="f4"><div><label>Name</label><input name="places-{{ i }}-name" value="{{ p.name }}"></div><div><label>Kind</label><input name="places-{{ i }}-kind" value="{{ p.kind }}"></div>
+        <div><label>Region</label><input name="places-{{ i }}-region" value="{{ p.region }}"></div>
+        <div class="f2"><div><label>x</label><input type="number" name="places-{{ i }}-x" value="{{ p.x }}"></div><div><label>y</label><input type="number" name="places-{{ i }}-y" value="{{ p.y }}"></div></div></div>
+      <div class="f2"><div><label>What happens here</label><textarea name="places-{{ i }}-description">{{ p.description }}</textarea></div><div><label>How it looks</label><textarea name="places-{{ i }}-visual">{{ p.visual }}</textarea></div></div>
+    </div></div>
+    {% endfor %}
+    {% set n = (w.draft_places or [])|length %}
+    <div class="item newrow">{{ m.newrow('places', n) }}<span></span><div class="f3"><input name="places-{{ n }}-name" placeholder="＋ add a place"><input name="places-{{ n }}-region" placeholder="region"><input name="places-{{ n }}-visual" placeholder="how it looks"></div></div>
+    {{ m.again('geography', 'Suggest regions, factions and places again') }}
+  </div>
+  {% else %}
+  {{ m.again('geography', 'Suggest regions and factions again (places stay)') }}
+  {% endif %}
+
+  <div class="bar"><div class="actions">
+    {% if ready %}
+      <button class="primary" name="action" value="save">Save changes</button>
+      <a class="btn" href="/worlds/{{ w.world_id }}">Cancel</a>
+    {% else %}
+      <button class="primary" name="action" value="finalize" {% if busy %}disabled title="wait for the AI to finish"{% endif %}>Save the world →</button>
+      <button name="action" value="save">Save draft</button>
+      <span class="small muted">Saving draws the world's style picture and one picture per place (needs ComfyUI).</span>
+    {% endif %}
+  </div></div>
+</form>
+{% endif %}
+{% endblock %}

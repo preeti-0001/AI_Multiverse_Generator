@@ -1,0 +1,28 @@
+{% macro tick(prefix, i, checked=True) -%}
+<input type="checkbox" name="{{ prefix }}-{{ i }}-keep" value="1" {% if checked %}checked{% endif %} title="Keep this">
+{%- endmacro %}
+
+{% macro newrow(prefix, i) -%}
+<input type="hidden" name="{{ prefix }}-{{ i }}-new" value="1">
+{%- endmacro %}
+
+{% macro again(section, label="Suggest again") -%}
+<div class="ask">
+  <input name="note-{{ section }}" placeholder="What should change? (optional)">
+  <button class="small" name="action" value="suggest:{{ section }}">↻ {{ label }}</button>
+</div>
+{%- endmacro %}
+
+{% macro terrain_select(name, value) -%}
+<select name="{{ name }}">{% for t in terrains %}<option {% if t == value %}selected{% endif %}>{{ t }}</option>{% endfor %}</select>
+{%- endmacro %}
+
+{% macro chip_char(c, outfit=None) -%}
+{% set img = (c.images or {}).get('portrait_face') %}
+<a class="chip" href="/characters/{{ c.character_id }}">{% if img is present %}<img src="{{ img|media }}" alt="">{% else %}<span class="dot">{{ c.name[:1] }}</span>{% endif %}{{ c.name }}{% if outfit %} <span class="muted">· {{ outfit }}</span>{% endif %}</a>
+{%- endmacro %}
+
+{% macro chip_place(p) -%}
+{% set img = (p.images or {}).get('main') %}
+<a class="chip place" href="/places/{{ p.place_id }}">{% if img is present %}<img src="{{ img|media }}" alt="">{% endif %}{{ p.name }}</a>
+{%- endmacro %}

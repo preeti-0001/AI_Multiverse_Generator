@@ -1,25 +1,22 @@
-"""MongoDB: the canonical store for the multiverse and every story's text artifacts.
+"""MongoDB: the canonical store for worlds, stories, episodes and the render pipeline's files.
 
-Images, audio and video stay on disk; documents hold their folder/file paths.
+Images, audio and video stay on disk; documents hold their paths (relative to the project root).
 
 Collections
-  worlds          one document per world (design, species, rules, image paths)
-  characters      one document per character (profile, outfits, voice, image paths)
-  genres, themes, start_ideas, story_planner, rules   reference data from the seed file
-  events          continuity ledger
-  stories         one document per story (status, selection, ids)
-  artifacts       every story JSON/Markdown (plan.json, screenplay.json, ...), one per name
-  artifact_history  earlier versions of artifacts (kept on overwrite and delete; used for revisions)
-  notes           reviewer notes: standing instructions for a stage, optionally for one item
-  items           per-item fingerprints of incremental media stages (keyframes, clips, audio)
-  llm_cache       replies keyed by the exact prompt, so unchanged prompts never call Ollama twice
-  leases          one runner per story and one GPU user at a time (CLI and web share them)
-  jobs            background runs started from the web interface
-  stage_runs      pipeline bookkeeping
-  counters        ID sequences
+  worlds        one per world: basics (style, magic, tech), design, regions for the map, images
+  places        places in a world (reused by every story there), each with one reference image
+  relics        artifacts (important objects) in a world
+  characters    one per character: profile, wardrobe (outfits with images), identity, voice, links
+  stories       one per story: idea, outline, episode plan, cast, setting, step, approvals
+  episodes      one per episode: script (scenes), continuity, status, recap
+  events        continuity ledger (deaths, travel, reveals, ...)
+  jobs          background jobs started from the web portal
+  logs          timing records (jobs, stages, LLM calls) for the Logs page
+  artifacts     render-pipeline files per episode (screenplay.json, shots.json, ...)
+  artifact_history, notes, items, stage_runs, llm_cache, leases, counters, meta   bookkeeping
 
-Worlds and characters created by a story start as `canon_status: "draft"`, owned by
-that story. They become `canon` when the story's episode is approved.
+Each world, place, relic, character, story and episode can hold an `embedding` (vector memory,
+see mvgen.embed) next to `embed_hash`, the hash of the text it was made from.
 
 A character's look is locked (`identity.locked`) once its design images are approved:
 from then on its appearance and images cannot change without `unlock_character`.
@@ -42,6 +39,12 @@ from pymongo.errors import DuplicateKeyError, PyMongoError
 from .config import MongoConfig
 
 DRAFT, CANON = "draft", "canon"
+
+# collection -> (id field, id prefix)
+ENTITIES = {
+    "worlds": ("world_id", "WORLD"), "places": ("place_id", "PLACE"), "relics": ("relic_id", "ART"),
+    "characters": ("character_id", "CHAR"), "stories": ("story_id", "STORY"), "episodes": ("episode_id", "EP"),
+}
 
 # Fields that define how a character looks. Locked once the design images are approved.
 IDENTITY_FIELDS = ("name", "species", "appearance", "birth_year", "images", "identity")
@@ -106,24 +109,22 @@ class Store:
 
     def ensure_indexes(self) -> None:
         d = self.db
-        d.worlds.create_index("world_id", unique=True)
-        d.worlds.create_index("name_key")
-        d.characters.create_index("character_id", unique=True)
-        d.characters.create_index([("world_id", ASCENDING), ("name_key", ASCENDING)])
-        for coll, key in (("genres", "id"), ("themes", "id"), ("start_ideas", "id"),
-                          ("story_planner", "id"), ("rules", "id")):
+        for coll, (key, _) in ENTITIES.items():
             d[coll].create_index(key, unique=True)
-        d.stories.create_index("story_id", unique=True)
+        for coll in ("places", "relics", "characters", "stories"):
+            d[coll].create_index([("world_id", ASCENDING), ("name_key", ASCENDING)])
+        d.episodes.create_index([("story_id", ASCENDING), ("n", ASCENDING)])
         d.artifacts.create_index([("story_id", ASCENDING), ("name", ASCENDING)], unique=True)
         d.stage_runs.create_index([("story_id", ASCENDING), ("stage", ASCENDING)], unique=True)
         d.events.create_index([("world_id", ASCENDING), ("seq", ASCENDING)])
         d.events.create_index("character_id")
-        d.stories.create_index("world_id")
         d.artifact_history.create_index([("story_id", ASCENDING), ("name", ASCENDING), ("saved_at", DESCENDING)])
         d.notes.create_index([("story_id", ASCENDING), ("stage", ASCENDING)])
         d.items.create_index([("story_id", ASCENDING), ("stage", ASCENDING), ("key", ASCENDING)], unique=True)
         d.llm_cache.create_index("key", unique=True)
-        d.jobs.create_index([("story_id", ASCENDING), ("job_id", DESCENDING)])
+        d.jobs.create_index("job_id", unique=True)
+        d.jobs.create_index([("target", ASCENDING), ("job_id", DESCENDING)])
+        d.logs.create_index([("at", DESCENDING)])
 
     # ---- ids ------------------------------------------------------------------
     def next_id(self, prefix: str, width: int = 4) -> str:
@@ -132,77 +133,93 @@ class Store:
         )
         return f"{prefix.upper()}_{doc['value']:0{width}d}"
 
-    # ---- reference data ---------------------------------------------------
-    def reference(self, coll: str) -> list[dict]:
-        return [_clean(d) for d in self.db[coll].find({}).sort("id", ASCENDING)]
-
-    def reference_one(self, coll: str, id_: str) -> dict | None:
-        return _clean(self.db[coll].find_one({"id": id_}))
-
-    # ---- worlds ---------------------------------------------------------------
-    @staticmethod
-    def _visible(story_id: str | None) -> dict:
-        if story_id:
-            return {"$or": [{"canon_status": CANON}, {"created_by_story": story_id}]}
-        return {"canon_status": CANON}
-
-    def worlds(self, story_id: str | None = None) -> list[dict]:
-        return [_clean(d) for d in self.db.worlds.find(self._visible(story_id)).sort("world_id", ASCENDING)]
-
-    def world(self, world_id: str) -> dict | None:
-        return _clean(self.db.worlds.find_one({"world_id": world_id}))
-
-    def find_world(self, *, world_id: str = "", name: str = "", story_id: str | None = None) -> dict | None:
-        """Existence check by ID, then by name."""
-        if world_id:
-            w = self.db.worlds.find_one({"world_id": world_id, **self._visible(story_id)})
-            if w:
-                return _clean(w)
-        if name:
-            return _clean(self.db.worlds.find_one({"name_key": name_key(name), **self._visible(story_id)}))
-        return None
-
-    def insert_world(self, doc: dict) -> dict:
-        doc = {**doc, "name_key": name_key(doc["name"]), "created_at": now(), "updated_at": now()}
-        self.db.worlds.insert_one(dict(doc))
+    # ---- entities (worlds, places, relics, characters, stories, episodes) -----------------
+    def insert(self, coll: str, doc: dict) -> dict:
+        key, prefix = ENTITIES[coll]
+        doc = dict(doc)
+        doc.setdefault(key, self.next_id(prefix))
+        if "name" in doc:
+            doc["name_key"] = name_key(doc["name"])
+        doc.setdefault("created_at", now())
+        doc["updated_at"] = now()
+        self.db[coll].insert_one(dict(doc))
         return _clean(doc)
 
-    def update_world(self, world_id: str, fields: dict) -> None:
-        self.db.worlds.update_one({"world_id": world_id}, {"$set": {**fields, "updated_at": now()}})
+    def get(self, coll: str, id_: str) -> dict | None:
+        key, _ = ENTITIES[coll]
+        return _clean(self.db[coll].find_one({key: id_}, {"embedding": 0}))
 
-    # ---- characters -------------------------------------------------------------
-    def characters(self, *, world_id: str | None = None, story_id: str | None = None, limit: int = 0) -> list[dict]:
-        q: dict = dict(self._visible(story_id))
-        if world_id:
-            q = {"$and": [q, {"world_id": world_id}]}
-        cur = self.db.characters.find(q).sort("character_id", ASCENDING)
+    def update(self, coll: str, id_: str, fields: dict, unset: list[str] | None = None) -> None:
+        key, _ = ENTITIES[coll]
+        fields = dict(fields)
+        if "name" in fields:
+            fields["name_key"] = name_key(fields["name"])
+        op: dict = {"$set": {**fields, "updated_at": now()}}
+        if unset:
+            op["$unset"] = {k: "" for k in unset}
+        self.db[coll].update_one({key: id_}, op)
+
+    def delete(self, coll: str, id_: str) -> None:
+        key, _ = ENTITIES[coll]
+        self.db[coll].delete_one({key: id_})
+
+    def find(self, coll: str, query: dict | None = None, sort: str | None = None, limit: int = 0,
+             with_vectors: bool = False) -> list[dict]:
+        key, _ = ENTITIES[coll]
+        cur = self.db[coll].find(query or {}, None if with_vectors else {"embedding": 0})
+        cur = cur.sort(sort or key, ASCENDING)
         if limit:
             cur = cur.limit(limit)
         return [_clean(d) for d in cur]
 
+    def find_by_name(self, coll: str, world_id: str, name: str) -> dict | None:
+        return _clean(self.db[coll].find_one({"world_id": world_id, "name_key": name_key(name)}, {"embedding": 0}))
+
+    def set_vector(self, coll: str, id_: str, vector: list[float], text_hash: str) -> None:
+        key, _ = ENTITIES[coll]
+        self.db[coll].update_one({key: id_}, {"$set": {"embedding": vector, "embed_hash": text_hash}})
+
+    def embed_hash(self, coll: str, id_: str) -> str | None:
+        key, _ = ENTITIES[coll]
+        doc = self.db[coll].find_one({key: id_}, {"embed_hash": 1})
+        return (doc or {}).get("embed_hash")
+
+    # shortcuts used across the code
+    def world(self, world_id: str) -> dict | None:
+        return self.get("worlds", world_id)
+
+    def worlds(self) -> list[dict]:
+        return self.find("worlds")
+
+    def update_world(self, world_id: str, fields: dict) -> None:
+        self.update("worlds", world_id, fields)
+
     def character(self, character_id: str) -> dict | None:
-        return _clean(self.db.characters.find_one({"character_id": character_id}))
+        return self.get("characters", character_id)
 
-    def find_character(
-        self, *, character_id: str = "", name: str = "", world_id: str = "", story_id: str | None = None
-    ) -> dict | None:
-        """Existence check by ID, then by name inside the world."""
-        vis = self._visible(story_id)
-        if character_id:
-            c = self.db.characters.find_one({"$and": [vis, {"character_id": character_id}]})
-            if c:
-                return _clean(c)
-        if name:
-            q: dict = {"name_key": name_key(name)}
-            if world_id:
-                q["world_id"] = world_id
-            return _clean(self.db.characters.find_one({"$and": [vis, q]}))
-        return None
+    def characters(self, world_id: str | None = None) -> list[dict]:
+        return self.find("characters", {"world_id": world_id} if world_id else {})
 
-    def insert_character(self, doc: dict) -> dict:
-        doc = {**doc, "name_key": name_key(doc["name"]), "created_at": now(), "updated_at": now()}
-        self.db.characters.insert_one(dict(doc))
-        return _clean(doc)
+    def place(self, place_id: str) -> dict | None:
+        return self.get("places", place_id)
+
+    def story(self, story_id: str) -> dict | None:
+        return self.get("stories", story_id)
+
+    def update_story(self, story_id: str, fields: dict) -> None:
+        self.update("stories", story_id, fields)
+
+    def stories(self, world_id: str | None = None) -> list[dict]:
+        return self.find("stories", {"world_id": world_id} if world_id else {})
+
+    def episode(self, episode_id: str) -> dict | None:
+        return self.get("episodes", episode_id)
+
+    def episodes(self, story_id: str) -> list[dict]:
+        return self.find("episodes", {"story_id": story_id}, sort="n")
+
+    def update_episode(self, episode_id: str, fields: dict) -> None:
+        self.update("episodes", episode_id, fields)
 
     def update_character(self, character_id: str, fields: dict, *, unlocked: bool = False) -> None:
         """Refuses to change a locked character's look unless `unlocked` (see unlock_character)."""
@@ -212,8 +229,8 @@ class Store:
                 doc = self.db.characters.find_one({"character_id": character_id}, {"identity": 1})
                 if doc and (doc.get("identity") or {}).get("locked"):
                     raise IdentityLocked(
-                        f"{character_id}'s look is locked (fields {touched}); unlock it first: mvgen kb unlock {character_id}")
-        self.db.characters.update_one({"character_id": character_id}, {"$set": {**fields, "updated_at": now()}})
+                        f"{character_id}'s look is locked (fields {touched}); unlock it first")
+        self.update("characters", character_id, fields)
 
     def lock_character(self, character_id: str, refs: dict[str, str], hashes: dict[str, str]) -> None:
         """Freeze the character's look: the face/body reference images every later picture must follow."""
@@ -238,31 +255,6 @@ class Store:
 
     def add_event(self, event: dict) -> None:
         self.db.events.insert_one({**event, "created_at": now()})
-
-    # ---- stories ----------------------------------------------------------------
-    def create_story(self, seed: int) -> str:
-        story_id = self.next_id("STORY")
-        self.db.stories.insert_one({"story_id": story_id, "seed": seed, "status": "created", "created_at": now()})
-        return story_id
-
-    def story(self, story_id: str) -> dict | None:
-        return _clean(self.db.stories.find_one({"story_id": story_id}))
-
-    def update_story(self, story_id: str, fields: dict) -> None:
-        self.db.stories.update_one({"story_id": story_id}, {"$set": {**fields, "updated_at": now()}})
-
-    def stories(self, world_id: str | None = None) -> list[dict]:
-        q = {"world_id": world_id} if world_id else {}
-        return [_clean(d) for d in self.db.stories.find(q).sort("story_id", ASCENDING)]
-
-    def stories_with_character(self, character_id: str) -> list[str]:
-        docs = self.db.artifacts.find({"name": "cast.json", "content.members.character_id": character_id},
-                                      {"story_id": 1})
-        return sorted({d["story_id"] for d in docs})
-
-    def recent_values(self, field: str, window: int) -> list[str]:
-        docs = self.db.stories.find({field: {"$exists": True, "$ne": None}}).sort("story_id", DESCENDING).limit(window)
-        return [d[field] for d in docs]
 
     # ---- artifacts --------------------------------------------------------------
     def put_artifact(self, story_id: str, name: str, content: Any, *, by: str = "pipeline") -> str:
@@ -348,20 +340,6 @@ class Store:
     def clear_stage(self, story_id: str, stage: str) -> None:
         self.db.stage_runs.delete_many({"story_id": story_id, "stage": stage})
 
-    # ---- drafts -----------------------------------------------------------------
-    def delete_drafts(self, story_id: str, collection: str) -> int:
-        res = self.db[collection].delete_many({"created_by_story": story_id, "canon_status": DRAFT})
-        return res.deleted_count
-
-    def promote_drafts(self, story_id: str) -> tuple[int, int]:
-        w = self.db.worlds.update_many(
-            {"created_by_story": story_id, "canon_status": DRAFT}, {"$set": {"canon_status": CANON, "updated_at": now()}}
-        )
-        c = self.db.characters.update_many(
-            {"created_by_story": story_id, "canon_status": DRAFT}, {"$set": {"canon_status": CANON, "updated_at": now()}}
-        )
-        return w.modified_count, c.modified_count
-
     # ---- reviewer notes ------------------------------------------------------------
     def add_note(self, story_id: str, *, gate: str, stage: str, note: str, target: str = "") -> dict:
         doc = {"note_id": self.next_id("NOTE", 5), "story_id": story_id, "gate": gate, "stage": stage,
@@ -399,12 +377,12 @@ class Store:
         self.db.llm_cache.update_one({"key": key}, {"$set": {"reply": reply, "created_at": now()}}, upsert=True)
 
     def generation(self, story_id: str, stage: str) -> int:
-        doc = self.db.stories.find_one({"story_id": story_id}, {"generations": 1}) or {}
-        return int((doc.get("generations") or {}).get(stage, 0))
+        doc = self.db.meta.find_one({"_id": f"gen:{story_id}"}) or {}
+        return int(doc.get(stage, 0))
 
     def bump_generation(self, story_id: str, stage: str) -> None:
-        """A rejected stage gets a new generation, so its prompts miss the cache and give fresh writing."""
-        self.db.stories.update_one({"story_id": story_id}, {"$inc": {f"generations.{stage}": 1}})
+        """A rejected stage (or a 'write again') gets a new generation, so its prompts miss the cache."""
+        self.db.meta.update_one({"_id": f"gen:{story_id}"}, {"$inc": {stage: 1}}, upsert=True)
 
     # ---- leases ------------------------------------------------------------------------
     @contextmanager
@@ -442,19 +420,43 @@ class Store:
         doc = self.db.leases.find_one({"_id": name})
         return doc["owner"] if doc and doc.get("expires", 0) > time.time() else None
 
-    # ---- jobs (web) -------------------------------------------------------------------
-    def create_job(self, story_id: str, kind: str) -> str:
+    # ---- jobs and logs ------------------------------------------------------------------
+    def create_job(self, kind: str, target: str, label: str = "") -> str:
         job_id = self.next_id("JOB", 5)
-        self.db.jobs.insert_one({"job_id": job_id, "story_id": story_id, "kind": kind, "status": "queued",
-                                 "created_at": now()})
+        self.db.jobs.insert_one({"job_id": job_id, "kind": kind, "target": target, "label": label or kind,
+                                 "status": "queued", "progress": "", "created_at": now()})
         return job_id
 
     def update_job(self, job_id: str, fields: dict) -> None:
         self.db.jobs.update_one({"job_id": job_id}, {"$set": {**fields, "updated_at": now()}})
 
-    def jobs(self, story_id: str | None = None, limit: int = 20) -> list[dict]:
-        q = {"story_id": story_id} if story_id else {}
+    def job(self, job_id: str) -> dict | None:
+        return _clean(self.db.jobs.find_one({"job_id": job_id}))
+
+    def jobs(self, target: str | None = None, limit: int = 20) -> list[dict]:
+        q = {"target": target} if target else {}
         return [_clean(d) for d in self.db.jobs.find(q).sort("job_id", DESCENDING).limit(limit)]
 
-    def active_job(self, story_id: str) -> dict | None:
-        return _clean(self.db.jobs.find_one({"story_id": story_id, "status": {"$in": ["queued", "running"]}}))
+    def active_jobs(self, target: str | None = None) -> list[dict]:
+        q: dict = {"status": {"$in": ["queued", "running"]}}
+        if target:
+            q["target"] = target
+        return [_clean(d) for d in self.db.jobs.find(q).sort("job_id", ASCENDING)]
+
+    def active_job(self, target: str) -> dict | None:
+        jobs = self.active_jobs(target)
+        return jobs[0] if jobs else None
+
+    def fail_stale_jobs(self) -> int:
+        """Jobs left 'running' or 'queued' by a server that stopped: they will never finish."""
+        res = self.db.jobs.update_many({"status": {"$in": ["queued", "running"]}},
+                                       {"$set": {"status": "failed", "error": "the server stopped before it finished"}})
+        return res.modified_count
+
+    def log(self, kind: str, label: str, seconds: float, target: str = "", **extra: Any) -> None:
+        self.db.logs.insert_one({"at": now(), "kind": kind, "label": label, "seconds": round(seconds, 2),
+                                 "target": target, **extra})
+
+    def logs(self, limit: int = 200, kind: str | None = None) -> list[dict]:
+        q = {"kind": kind} if kind else {}
+        return [_clean(d) for d in self.db.logs.find(q).sort("at", DESCENDING).limit(limit)]

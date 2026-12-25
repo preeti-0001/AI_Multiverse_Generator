@@ -1,11 +1,11 @@
-"""Runs stages in order with resume, caching and approval gates.
+"""Runs an episode's render stages in order with resume, caching and approval gates.
 
 A stage is skipped when it finished before, its outputs still exist, and its input
 hash is unchanged. The input hash covers the stage's code version, its prompt
 templates, settings and workflows, the reviewer notes left for it, and the current
 content of every upstream output (artifacts in MongoDB; media files by size and
-modification time). So editing plan.json (with `mvgen story put`) or leaving a note
-on the plan re-runs everything after the plan.
+modification time). So editing the episode script re-runs everything after `import`,
+while a note on one keyframe redraws only that keyframe.
 
 When inputs change, a normal stage's old outputs are cleared (artifacts go to history,
 where a revision prompt can read them). An incremental stage keeps its files and
@@ -20,7 +20,7 @@ import hashlib
 import json
 import logging
 import os
-import random
+import time
 import shutil
 import socket
 import threading
@@ -28,7 +28,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ..store import now
-from .models import ContinuityReport
 from .pipeline import GATES, REVIEWED, STAGE_INDEX, STAGES
 from .stages import Stage, StoryContext
 
@@ -54,13 +53,6 @@ class RunResult:
     skipped: list[str]
     waiting_gate: str | None = None
     finished: bool = False
-
-
-def create_story(ctx_factory, seed: int | None = None) -> str:
-    probe: StoryContext = ctx_factory("")
-    story_id = probe.store.create_story(seed if seed is not None else random.SystemRandom().randrange(2**31))
-    ctx_factory(story_id).dir.mkdir(parents=True, exist_ok=True)
-    return story_id
 
 
 def owner_id() -> str:
@@ -92,9 +84,7 @@ def _hash_outputs(ctx: StoryContext, stage: Stage, h) -> None:
 
 def input_hash(ctx: StoryContext, stage: Stage) -> str:
     h = hashlib.sha256()
-    h.update(f"{stage.name}:{stage.version}".encode())
-    if stage.name == "selection":
-        h.update(str(ctx.store.story(ctx.story_id)["seed"]).encode())
+    h.update(f"{stage.name}:{stage.version}:{ctx.mode}".encode())
     for dep in stage.deps:
         _hash_outputs(ctx, STAGES[STAGE_INDEX[dep]], h)
     for p in stage.prompts:
@@ -108,7 +98,6 @@ def input_hash(ctx: StoryContext, stage: Stage) -> str:
     notes = ctx.store.notes(ctx.story_id, stage.name)
     if notes:
         h.update(json.dumps([[n["note_id"], n["target"], n["note"]] for n in notes]).encode())
-    h.update(ctx.settings.story.model_dump_json().encode())
     return h.hexdigest()
 
 
@@ -151,8 +140,13 @@ def _gate_hash(ctx: StoryContext, stage: Stage) -> str:
     return h.hexdigest()
 
 
+def quick_mode(ctx: StoryContext) -> bool:
+    story = ctx.store.story(ctx.episode().get("story_id", "")) or {}
+    return bool(story.get("quick"))
+
+
 def needs_review(ctx: StoryContext, stage: Stage) -> bool:
-    if not stage.gate or not getattr(ctx.settings.approvals, stage.gate, True):
+    if not stage.gate or not getattr(ctx.settings.approvals, stage.gate, True) or quick_mode(ctx):
         return False
     return stage.gate_when(ctx) if stage.gate_when else True
 
@@ -182,31 +176,27 @@ def waiting_gate(ctx: StoryContext) -> str | None:
 def approve(ctx: StoryContext, force: bool = False, comment: str = "") -> str:
     gate = waiting_gate(ctx)
     if gate is None:
-        raise ApprovalRefused("nothing is waiting for approval; run the story first")
+        raise ApprovalRefused("nothing is waiting for approval; render the episode first")
     stage = GATES[gate]
-    if gate == "screenplay":
-        report = ctx.read_json("continuity_report.json", ContinuityReport)
-        if not report.passed and not force:
-            errors = [f.message for f in report.findings if f.level == "error"]
-            raise ApprovalRefused(
-                "continuity check has errors; fix them or approve with --force:\n- " + "\n- ".join(errors))
     approvals = _approvals(ctx)
     approvals[gate] = {"approved_at": now(), "hash": _gate_hash(ctx, stage), "forced": force, "comment": comment}
     ctx.write_json("approvals.json", approvals)
-    if gate == "designs":
+    if gate == "images":
         from .media import lock_cast
         locked = lock_cast(ctx)
         if locked:
             log.info("[%s] locked the look of %s", ctx.story_id, ", ".join(locked))
-    ctx.store.update_story(ctx.story_id, {"status": f"{gate}_approved"})
+    ctx.store.update_episode(ctx.story_id, {"status": f"{gate}_approved"})
     return gate
 
 
 # ---- run / reject ------------------------------------------------------------------
 
-def run(ctx: StoryContext, until: str | None = None) -> RunResult:
-    if not ctx.store.story(ctx.story_id):
-        raise KeyError(f"no story {ctx.story_id} in the database")
+def run(ctx: StoryContext, until: str | None = None, progress=None) -> RunResult:
+    if not ctx.store.episode(ctx.story_id):
+        raise KeyError(f"no episode {ctx.story_id} in the database")
+    ctx.dir.mkdir(parents=True, exist_ok=True)
+    ctx.progress = progress
     with ctx.store.lease(LEASE, f"{ctx.story_id}@{owner_id()}"):
         return _run(ctx, until)
 
@@ -227,22 +217,32 @@ def _run(ctx: StoryContext, until: str | None) -> RunResult:
             if stage.uses_comfy:
                 ctx.guard.for_comfyui()
             log.info("[%s] running %s", ctx.story_id, stage.name)
+            if getattr(ctx, "progress", None):
+                ctx.progress(f"{stage.name} ({STAGE_INDEX[stage.name] + 1}/{len(STAGES)})")
+            ctx.store.update_episode(ctx.story_id, {"status": "rendering", "stage": stage.name})
             ctx.store.mark_stage(ctx.story_id, stage.name, "running", h)
+            hits = getattr(ctx.llm, "cache_hits", 0)
+            t0 = time.monotonic()
             try:
                 stage.fn(ctx)
             except Exception as exc:
                 ctx.store.mark_stage(ctx.story_id, stage.name, "failed", h, error=f"{type(exc).__name__}: {exc}")
+                ctx.store.update_episode(ctx.story_id, {"status": "failed", "error": f"{stage.name}: {exc}"})
+                ctx.store.log("stage", stage.name, time.monotonic() - t0, ctx.story_id, ok=False, error=str(exc)[:300])
                 raise StageFailed(stage.name, exc) from exc
             ctx.store.mark_stage(ctx.story_id, stage.name, "done", h)
+            ctx.store.log("stage", stage.name, time.monotonic() - t0, ctx.story_id, ok=True,
+                          cache_hits=getattr(ctx.llm, "cache_hits", 0) - hits)
             result.ran.append(stage.name)
 
         if stage.gate and not is_approved(ctx, stage):
             result.waiting_gate = stage.gate
-            ctx.store.update_story(ctx.story_id, {"status": f"waiting_{stage.gate}"})
+            ctx.store.update_episode(ctx.story_id, {"status": f"waiting_{stage.gate}", "stage": stage.name})
             return result
         if until and stage.name == until:
             return result
     result.finished = True
+    ctx.store.update_episode(ctx.story_id, {"stage": ""})
     return result
 
 
@@ -251,7 +251,7 @@ def reject(ctx: StoryContext, stage_name: str) -> list[str]:
     if stage_name not in STAGE_INDEX:
         raise KeyError(f"unknown stage '{stage_name}'; stages are {', '.join(STAGE_INDEX)}")
     if ctx.store.stage_run(ctx.story_id, "publish"):
-        raise ApprovalRefused("this story is published; its world and characters are canon")
+        raise ApprovalRefused("this episode is published")
     cleared = []
     approvals = _approvals(ctx)
     for stage in STAGES[STAGE_INDEX[stage_name]:]:

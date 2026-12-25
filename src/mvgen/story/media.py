@@ -1,22 +1,19 @@
-"""Media stages through ComfyUI (one GPU, jobs queued ahead), then assembly with FFmpeg.
+"""Episode media through ComfyUI (one GPU, jobs queued ahead), then assembly with FFmpeg.
 
-world_design -> character_design -> [designs gate] -> voices -> dialogue_audio -> shots
--> keyframes -> clips -> music -> assemble -> [episode gate] -> publish
+designs -> voices -> dialogue_audio -> shots -> keyframes -> [images gate] -> clips -> music
+-> assemble -> [video gate] -> publish
 
-Every image in a world uses the world's art style: its visual_style text in the prompt
-and its style image (the surface view) through IP-Adapter style transfer. In realistic mode
-every prompt also gets the photoreal style and negative prompt from settings.
+Every picture in a world uses the world's art style. A keyframe set in a place uses the place's
+reference image as its style image, so the place looks the same in every shot and every episode.
+A character in a shot is matched to the image of the outfit they wear in that scene (body and
+clothes) and to their approved face portrait (IP-Adapter FaceID).
 
-Faces stay the same: every picture of a character uses the character's fixed identity seed,
-its fixed appearance text, one of its approved design images as an IP-Adapter reference for
-body and outfit (the face portrait for close and medium shots, the front view otherwise), and,
-with `image.use_faceid`, IP-Adapter FaceID on the face portrait, which matches the face itself
-through an insightface embedding. Once the designs are approved the character is locked and
-its design images are never made again.
+Only key shots (the storyboard's key moments, about video.key_shot_ratio of all shots) become
+video clips; the rest are stills with a slow pan or zoom. That keeps a 2-5 minute episode within
+a night's rendering on 8 GB.
 
 Incremental: keyframes, clips, dialogue lines and music remember a fingerprint of everything
-that shapes each file (prompt, seed, reference images, settings, workflow). On a re-run only
-the items whose fingerprint changed are made again.
+that shapes each file. On a re-run only the items whose fingerprint changed are made again.
 """
 from __future__ import annotations
 
@@ -40,11 +37,9 @@ from .models import (
     LineTiming,
     LineTimings,
     Screenplay,
-    Selection,
     Shot,
     ShotBoard,
     ShotPlan,
-    StoryEvents,
 )
 from .stages import NARRATOR, StoryContext, estimate_seconds, stable_seed
 
@@ -146,16 +141,19 @@ def _run_to_file(ctx: StoryContext, workflow: str, values: dict, dest: Path, tim
 def image_job(
     ctx: StoryContext, world: dict, prompt: str, seed: int, size: tuple[int, int], prefix: str,
     character_ref: Path | None = None, use_style: bool = True, face_ref: Path | None = None,
+    style_ref: Path | None = None,
 ) -> tuple[str, dict]:
     """Workflow and values for one image in the world's art style, optionally matched to a character:
-    `character_ref` steers body and outfit, `face_ref` (a face portrait) steers the face through FaceID."""
+    `character_ref` steers body and outfit, `face_ref` (a face portrait) steers the face through FaceID.
+    `style_ref` replaces the world's style image (a place's reference image, for keyframes there)."""
+    from ..studio.presets import ART_STYLE_INDEX
+
     ic = ctx.settings.image
     style_rel = (world.get("images") or {}).get("style")
-    style_path = ctx.abs(style_rel) if style_rel else None
-    realistic = ctx.mode == "realistic"
-    positive = ", ".join(x for x in (ic.realistic_style if realistic else "", world.get("visual_style", ""),
-                                     prompt, ic.style_suffix) if x)
-    negative = f"{ic.negative}, {ic.realistic_negative}" if realistic else ic.negative
+    style_path = style_ref if style_ref is not None and style_ref.exists() else (ctx.abs(style_rel) if style_rel else None)
+    preset = ART_STYLE_INDEX.get((world.get("basics") or {}).get("art_style", ""))
+    positive = ", ".join(x for x in (world.get("visual_style", ""), prompt, ic.style_suffix) if x)
+    negative = ", ".join(x for x in (ic.negative, preset.negative if preset else "") if x)
     values: dict = {
         "checkpoint": world.get("checkpoint") or ic.checkpoint, "positive": positive,
         "negative": negative, "width": size[0], "height": size[1], "seed": seed,
@@ -200,88 +198,7 @@ def _wf_digest(ctx: StoryContext, name: str) -> str:
         return "missing"
 
 
-# ---- world design ---------------------------------------------------------------
-
-def stage_world_design(ctx: StoryContext) -> None:
-    """World views (star system, planet, surface) and species images, saved in the library."""
-    world_id = ctx.read_raw("world.json")["world_id"]
-    world = ctx.store.world(world_id)
-    folder = ctx.abs(world["image_location"]) if world.get("image_location") else ctx.library / "worlds" / world_id
-    images = dict(world.get("images") or {})
-    species_images = dict(images.get("species") or {})
-    w_wide = (ctx.settings.image.wide_width, ctx.settings.image.wide_height)
-    portrait = (ctx.settings.image.portrait_width, ctx.settings.image.portrait_height)
-    timeout = ctx.settings.comfyui.image_timeout
-
-    def need(key: str, path: Path) -> bool:
-        rel = images.get(key)
-        return not (rel and ctx.abs(rel).exists()) or not path.exists()
-
-    def save() -> None:
-        images["species"] = species_images
-        ctx.store.update_world(world_id, {"images": images, "image_location": ctx.rel(folder)})
-        world["images"] = images
-
-    system = world.get("star_system") or {}
-    home = next((p for p in system.get("planets", []) if p.get("is_home_world")), {})
-    locations = world.get("key_locations") or [{"name": world["name"], "description": world.get("description", "")}]
-    note = _note_text(ctx, "world_design", world_id)
-    _comfy(ctx)
-
-    # 1. The surface view defines the world's style; everything else waits for it.
-    surface = folder / "view_3_surface.png"
-    if need("view_3_surface", surface):
-        world_image(ctx, world, f"epic wide establishing landscape of {world['name']}: {locations[0]['name']}, "
-                    f"{locations[0]['description']}, {world.get('description', '')}"
-                    f"{note}{_note_text(ctx, 'world_design', world_id + '/view_3_surface')}",
-                    _seed(ctx, world_id + "view_3_surface"), w_wide, surface, use_style=False)
-        images["view_3_surface"] = ctx.rel(surface)
-    images["style"] = images["view_3_surface"]
-    save()
-
-    # 2. The other views and the species, queued together.
-    jobs, dests = [], {}
-    views = [
-        ("view_1_star_system", f"the {system.get('name', '')} star system seen from deep space: "
-         + "; ".join(f"{s['name']}, {s['description']}" for s in system.get("stars", []))
-         + "; planets: " + "; ".join(p["name"] for p in system.get("planets", [])), w_wide),
-        ("view_2_planet", f"the planet {home.get('name', world['name'])} seen from orbit, {home.get('description', '')}, "
-         f"moons: {', '.join(home.get('moons', [])) or 'none'}", w_wide),
-    ]
-    for key, prompt, size in views:
-        path = folder / f"{key}.png"
-        if need(key, path):
-            extra = note + _note_text(ctx, "world_design", f"{world_id}/{key}")
-            wf, values = image_job(ctx, world, prompt + extra, _seed(ctx, world_id + key), size,
-                                   f"mvgen/{world_id}/{key}")
-            jobs.append((key, wf, values))
-            dests[key] = path
-    all_species = [world.get("main_species")] + list(world.get("other_species") or [])
-    for sp in [s for s in all_species if s]:
-        path = folder / f"species_{slug(sp['name'])}.png"
-        rel = species_images.get(sp["name"])
-        if not (rel and ctx.abs(rel).exists()):
-            prompt = (f"full body character design of a {sp['name']} ({sp.get('status', '')}): {sp.get('appearance', '')}, "
-                      f"standing, plain light grey background{note}")
-            wf, values = image_job(ctx, world, prompt, _seed(ctx, world_id + sp["name"]), portrait,
-                                   f"mvgen/{world_id}/species")
-            jobs.append(("species:" + sp["name"], wf, values))
-            dests["species:" + sp["name"]] = path
-    for key, refs in run_jobs(ctx, jobs, timeout):
-        path = _first(ctx, refs, dests[key], key)
-        if key.startswith("species:"):
-            species_images[key.split(":", 1)[1]] = ctx.rel(path)
-        else:
-            images[key] = ctx.rel(path)
-        save()
-
-    manifest = {k: v for k, v in images.items() if k != "species"}
-    manifest["species"] = species_images
-    manifest["hashes"] = {k: file_sha(ctx.abs(v)) for k, v in manifest.items() if isinstance(v, str)}
-    ctx.write_json("world_design.json", {"world_id": world_id, "folder": ctx.rel(folder), "images": manifest})
-
-
-# ---- character design ---------------------------------------------------------------
+# ---- designs: the reference images an episode needs -------------------------------------
 
 def identity_prompt(doc: dict) -> str:
     """The fixed words that describe a character's look, used in every picture of them."""
@@ -292,60 +209,33 @@ def identity_seed(doc: dict) -> int:
     return int((doc.get("identity") or {}).get("seed") or stable_seed(doc["character_id"]) % 2**31)
 
 
-def stage_character_design(ctx: StoryContext) -> None:
-    """front, face portrait, side, full-body portrait and 5 outfits per character, saved in the library.
-    A locked character (approved before) is never redrawn."""
-    world = ctx.store.world(ctx.read_raw("world.json")["world_id"])
-    portrait = (ctx.settings.image.portrait_width, ctx.settings.image.portrait_height)
-    timeout = ctx.settings.comfyui.image_timeout
-    out = {}
+def stage_designs(ctx: StoryContext) -> None:
+    """Draw whatever this episode needs and does not have yet: character faces, the outfits worn
+    in its scenes, and its places. Everything drawn is kept in the library for later episodes."""
+    from ..studio import images
+
+    app = ctx.app
+    sp = ctx.read_json("screenplay.json", Screenplay)
     _comfy(ctx)
-    for member in ctx.cast():
-        cid = member["character_id"]
+    outfits: dict[str, set[str]] = {}
+    for scene in sp.scenes:
+        for cid, oid in scene.outfits.items():
+            outfits.setdefault(cid, set()).add(oid)
+    out = {"characters": {}, "places": {}}
+    for cid, oids in outfits.items():
+        images.character(app, cid)
+        images.outfits(app, cid, [o for o in oids if o])
         doc = ctx.store.character(cid)
-        folder = ctx.abs(doc["image_location"]) if doc.get("image_location") else ctx.library / "characters" / cid
-        images = dict(doc.get("images") or {})
-        locked = (doc.get("identity") or {}).get("locked")
-        who = identity_prompt(doc)
-        seed = identity_seed(doc)
-        note = _note_text(ctx, "character_design", cid)
-        views = [(k, f"{who}, wearing {doc.get('clothing', '')}, {desc}") for k, desc in CHARACTER_VIEWS]
-        for i, outfit in enumerate(doc.get("outfits", [])[:5], start=1):
-            views.append((f"outfit_{i}", f"{who}, wearing {outfit['description']}, full body, front view, "
-                                         f"plain light grey background"))
-        missing = [(k, p) for k, p in views if not (images.get(k) and (folder / f"{k}.png").exists())]
-        if missing and locked:
-            raise RuntimeError(
-                f"{cid} {doc['name']} is locked but is missing images {[k for k, _ in missing]}; restore them, "
-                f"or unlock the character (mvgen kb unlock {cid}) to draw new ones, which changes the face")
-
-        def save(key: str, path: Path, cid=cid, images=images, folder=folder) -> None:
-            images[key] = ctx.rel(path)
-            ctx.store.update_character(cid, {"images": images, "image_location": ctx.rel(folder)})
-
-        # The anchors first (front, then the face from the front), then everything else in one queue.
-        for anchor in ("front", "portrait_face"):
-            item = next(((k, p) for k, p in missing if k == anchor), None)
-            if item:
-                ref = folder / "front.png" if anchor != "front" else None
-                path = folder / f"{anchor}.png"
-                world_image(ctx, world, item[1] + note + _note_text(ctx, "character_design", f"{cid}/{anchor}"),
-                            seed, portrait, path, character_ref=ref)
-                save(anchor, path)
-        jobs = []
-        for key, prompt in missing:
-            if key in ("front", "portrait_face"):
-                continue
-            ref = folder / ("portrait_face.png" if key == "side" else "front.png")
-            wf, values = image_job(ctx, world, prompt + note + _note_text(ctx, "character_design", f"{cid}/{key}"),
-                                   seed, portrait, f"mvgen/{cid}/{key}", character_ref=ref,
-                                   face_ref=folder / "portrait_face.png")
-            jobs.append((key, wf, values))
-        for key, refs in run_jobs(ctx, jobs, timeout):
-            save(key, _first(ctx, refs, folder / f"{key}.png", key))
-        out[cid] = {"folder": ctx.rel(folder), "images": images, "locked": bool(locked),
-                    "hashes": {k: file_sha(ctx.abs(v)) for k, v in images.items()}}
-    ctx.write_json("character_design.json", out)
+        out["characters"][cid] = {"images": doc.get("images") or {},
+                                  "outfits": {o["outfit_id"]: o.get("image") for o in doc.get("wardrobe") or []}}
+    place_ids = sorted({s.place_id for s in sp.scenes if s.place_id})
+    images.places(app, place_ids)
+    for pid in place_ids:
+        out["places"][pid] = ((ctx.store.place(pid) or {}).get("images") or {}).get("main")
+    files = [v for c in out["characters"].values() for v in [*c["images"].values(), *c["outfits"].values()] if v]
+    files += [v for v in out["places"].values() if v]
+    out["hashes"] = {rel: file_sha(ctx.abs(rel)) for rel in files}
+    ctx.write_json("designs.json", out)
 
 
 def lock_cast(ctx: StoryContext) -> list[str]:
@@ -385,7 +275,7 @@ def stage_voices(ctx: StoryContext) -> None:
         doc = ctx.store.character(member["character_id"])
         ref = doc.get("voice_reference") or {}
         if not (ref.get("path") and ctx.abs(ref["path"]).exists()):
-            folder = ctx.abs(doc["image_location"]) if doc.get("image_location") else ctx.library / "characters" / doc["character_id"]
+            folder = ctx.library / "characters" / doc["character_id"]
             ref = _voice_ref(ctx, doc["character_id"], doc.get("voice") or "a clear natural voice",
                              folder / "voice_reference.flac")
             ctx.store.update_character(doc["character_id"], {"voice_reference": ref})
@@ -461,17 +351,34 @@ def _prune(folder: Path, keep: set[str]) -> None:
 
 # ---- shots: the storyboard fitted to the real audio ---------------------------------------
 
+def pick_key_shots(board: ShotBoard, vcfg) -> set[int]:
+    """Indexes (over the whole episode) of the shots to animate: the storyboard's key moments, at most
+    key_shot_ratio of all shots, spread evenly over the episode when there are more key moments than that."""
+    flat = [d for e in board.scenes for d in e.shots]
+    if not vcfg.enabled or not flat:
+        return set()
+    budget = max(1, round(len(flat) * vcfg.key_shot_ratio))
+    if vcfg.max_clips:
+        budget = min(budget, vcfg.max_clips)
+    keys = [i for i, d in enumerate(flat) if d.key_moment]
+    if len(keys) <= budget:
+        return set(keys)
+    step = len(keys) / budget
+    return {keys[int(k * step)] for k in range(budget)}
+
+
 def stage_shots(ctx: StoryContext) -> None:
     board = ctx.read_json("shot_plan.json", ShotBoard)
     sp = ctx.read_json("screenplay.json", Screenplay)
     timings = ctx.read_json("line_timings.json", LineTimings)
     cfg, vcfg, gap = ctx.settings.shots, ctx.settings.video, ctx.settings.audio.gap_between_lines
     clip_seconds = vcfg.frames / vcfg.fps
-    seed_base = int(ctx.store.story(ctx.story_id)["seed"])
+    seed_base = stable_seed(ctx.story_id) % 100000
     scenes = {s.scene_id: s for s in sp.scenes}
 
     shots: list[Shot] = []
-    video_count = 0
+    chosen = pick_key_shots(board, vcfg)
+    n = 0
     for entry in board.scenes:
         scene = scenes[entry.scene_id]
         scene_lines = [t for t in timings.lines if t.scene_id == scene.scene_id]
@@ -483,13 +390,13 @@ def stage_shots(ctx: StoryContext) -> None:
                 offset += t.seconds + gap
             needed = offset + 0.3 if shot_lines else 0
             duration = round(max(min(max(d.duration_seconds, cfg.min_seconds), cfg.max_seconds), needed), 2)
-            wants_video = (vcfg.enabled and duration <= clip_seconds * vcfg.max_stretch
-                           and (vcfg.max_clips == 0 or video_count < vcfg.max_clips))
-            video_count += int(wants_video)
+            wants_video = n in chosen and duration <= clip_seconds * vcfg.max_stretch
+            n += 1
             shot_id = f"{scene.scene_id}_SHOT_{k:02d}"
             shots.append(Shot(
                 shot_id=shot_id, scene_id=scene.scene_id, index=k, shot_type=d.shot_type,
-                character_id=d.character_id or None, camera_move=d.camera_move,
+                character_id=d.character_id or None, outfit=scene.outfits.get(d.character_id) or None,
+                place_id=scene.place_id, key_moment=d.key_moment, camera_move=d.camera_move,
                 visual_description=d.visual_description, motion=d.motion, environment=scene.environment,
                 time_of_day=scene.time_of_day, lines=shot_lines, duration=duration,
                 mode="video" if wants_video else "still", seed=_seed(ctx, f"{seed_base}:{shot_id}"),
@@ -499,14 +406,23 @@ def stage_shots(ctx: StoryContext) -> None:
 
 # ---- keyframes and clips ---------------------------------------------------------------
 
-def _character_refs(ctx: StoryContext, doc: dict, shot_type: str) -> tuple[Path | None, Path | None]:
-    """(body reference, face reference): the approved face portrait for close and medium shots and the
-    front view otherwise, plus the face portrait for FaceID in every shot."""
+def _character_refs(ctx: StoryContext, doc: dict, shot_type: str, outfit_id: str | None) -> tuple[Path | None, Path | None]:
+    """(body reference, face reference): the approved face portrait for close and medium shots, and the
+    image of the outfit worn in this scene (else the front view) otherwise; the face portrait for FaceID."""
     refs = (doc.get("identity") or {}).get("refs") or doc.get("images") or {}
+    images = doc.get("images") or {}
+    outfit = next((o for o in doc.get("wardrobe") or [] if o["outfit_id"] == outfit_id), None)
     close = any(w in shot_type.lower() for w in CLOSE_SHOTS)
-    rel = refs.get("portrait_face" if close else "front") or refs.get("front")
-    face = refs.get("portrait_face")
+    body = (outfit or {}).get("image") or refs.get("front") or images.get("front")
+    rel = (refs.get("portrait_face") or images.get("portrait_face")) if close else body
+    face = refs.get("portrait_face") or images.get("portrait_face")
     return (ctx.abs(rel) if rel else None), (ctx.abs(face) if face else None)
+
+
+def _outfit_text(doc: dict, outfit_id: str | None) -> str:
+    outfit = next((o for o in doc.get("wardrobe") or [] if o["outfit_id"] == outfit_id), None)
+    outfit = outfit or next(iter(doc.get("wardrobe") or []), None)
+    return outfit["description"] if outfit else ""
 
 
 def stage_keyframes(ctx: StoryContext) -> None:
@@ -520,16 +436,19 @@ def stage_keyframes(ctx: StoryContext) -> None:
         dest = ctx.dir / KEY_DIR / f"{shot.shot_id}.png"
         keep.add(dest.name)
         ref, face, who, seed = None, None, "", shot.seed
+        place = ctx.store.place(shot.place_id) if shot.place_id else None
+        place_rel = ((place or {}).get("images") or {}).get("main")
         if shot.character_id:
             doc = ctx.store.character(shot.character_id)
             if doc:
-                who = f"{identity_prompt(doc)}, wearing {doc.get('clothing', '')}, "
-                ref, face = _character_refs(ctx, doc, shot.shot_type)
+                who = f"{identity_prompt(doc)}, wearing {_outfit_text(doc, shot.outfit)}, "
+                ref, face = _character_refs(ctx, doc, shot.shot_type, shot.outfit)
                 seed = (identity_seed(doc) + shot.index) % 2**31
         prompt = (f"{shot.shot_type} shot, {who}{shot.visual_description}, {shot.environment}, {shot.time_of_day}, "
                   f"cinematic composition{_note_text(ctx, 'keyframes', shot.shot_id, shot.scene_id)}")
         wf, values = image_job(ctx, world, prompt, seed, (ic.wide_width, ic.wide_height),
-                               f"mvgen/{ctx.story_id}/{shot.shot_id}", character_ref=ref, face_ref=face)
+                               f"mvgen/{ctx.story_id}/{shot.shot_id}", character_ref=ref, face_ref=face,
+                               style_ref=ctx.abs(place_rel) if place_rel else None)
         fp = fingerprint(wf, values, _wf_digest(ctx, wf))
         if not ctx.item_fresh("keyframes", shot.shot_id, fp, dest):
             jobs.append((shot.shot_id, wf, values))
@@ -558,10 +477,10 @@ def stage_clips(ctx: StoryContext) -> None:
         out = ctx.dir / CLIP_DIR / f"{shot.shot_id}.mp4"
         note = _note_text(ctx, "clips", shot.shot_id, shot.scene_id)
         values = dict(
-            unet=vc.unet, text_encoder=vc.text_encoder, vae=vc.vae, shift=vc.shift,
+            unet=vc.run_unet, text_encoder=vc.text_encoder, vae=vc.vae, shift=vc.shift,
             positive=f"{shot.motion}{note}. {shot.camera_move} camera. {shot.visual_description}. {vc.motion_suffix}",
             negative=vc.negative, start_image=ctx.dir / KEY_DIR / f"{shot.shot_id}.png",
-            width=vc.width, height=vc.height, frames=vc.frames, seed=shot.seed, steps=vc.steps, cfg=vc.cfg,
+            width=vc.width, height=vc.height, frames=vc.frames, seed=shot.seed, steps=vc.run_steps, cfg=vc.run_cfg,
             sampler=vc.sampler, scheduler=vc.scheduler, tile_size=vc.tile_size, temporal_size=vc.temporal_size,
             prefix=f"mvgen/{ctx.story_id}/{shot.shot_id}",
         )
@@ -618,7 +537,6 @@ def stage_music(ctx: StoryContext) -> None:
     ac = ctx.settings.audio
     sp = ctx.read_json("screenplay.json", Screenplay)
     plan = ctx.read_json("shots.json", ShotPlan)
-    sel = ctx.read_json("selection.json", Selection)
     cues = {}
     if not ac.music_enabled:
         ctx.write_json("music.json", {"enabled": False, "cues": {}})
@@ -633,7 +551,9 @@ def stage_music(ctx: StoryContext) -> None:
             continue
         dest = ctx.dir / MUSIC_DIR / f"{scene.scene_id}.flac"
         length = float(math.ceil(seconds) + 2)
-        tags = (f"{scene.music or scene.mood}, {sel.genre_name} film score, {world.get('name', '')} atmosphere, "
+        story = ctx.store.story(ctx.episode().get("story_id", "")) or {}
+        tone = (story.get("outline") or {}).get("tone", "")
+        tags = (f"{scene.music or scene.mood}, {tone} film score, {world.get('name', '')} atmosphere, "
                 f"instrumental, no vocals, soft background music{_note_text(ctx, 'music', scene.scene_id)}")
         seed = _seed(ctx, f"{ctx.story_id}{scene.scene_id}music") % 2**31
         values = {"checkpoint": ac.music_checkpoint, "tags": tags, "lyrics": "[Instrumental]", "bpm": 80,
@@ -724,32 +644,35 @@ def stage_assemble(ctx: StoryContext) -> None:
     ))
 
 
-# ---- publish (after the episode is approved) -----------------------------------------------
+# ---- publish (after the video is approved) ----------------------------------------------------
 
 def stage_publish(ctx: StoryContext) -> None:
-    """Record lasting events and make this story's new worlds and characters canon."""
+    """The episode's recap and lasting events go into memory; deaths change character status."""
+    from ..studio.models import EpisodeRecap
+
+    ep = ctx.episode()
     world_id = ctx.read_raw("world.json")["world_id"]
     cast_ids = {m["character_id"] for m in ctx.cast()}
-    events = ctx.llm.structured(StoryEvents, ctx.prompts.render(
-        "events_extract", cast="\n".join(f"- {m['character_id']} {m['name']}" for m in ctx.cast()),
-        screenplay=ctx.read_text("script.md"),
+    out = ctx.llm.structured(EpisodeRecap, ctx.prompts.render(
+        "episode_recap", cast="\n".join(f"- {m['character_id']} {m['name']}" for m in ctx.cast()),
+        script=ctx.read_text("script.md"),
     ))
     st = ctx.store
-    st.db.events.delete_many({"story_id": ctx.story_id})  # re-running publish replaces this story's events
+    st.db.events.delete_many({"story_id": ctx.story_id})  # re-running publish replaces this episode's events
     last = st.db.events.find_one({"world_id": world_id}, sort=[("seq", -1)])
     seq = (last or {}).get("seq", 0)
     saved = []
-    for e in events.events:
+    for e in out.events:
         cid = e.character_id if e.character_id in cast_ids else None
         seq += 1
-        st.add_event({"story_id": ctx.story_id, "world_id": world_id, "seq": seq, "character_id": cid,
-                      "kind": e.kind.lower(), "detail": e.detail})
+        st.add_event({"story_id": ctx.story_id, "parent_story": ep.get("story_id"), "world_id": world_id, "seq": seq,
+                      "character_id": cid, "kind": e.kind.lower(), "detail": e.detail})
         if cid and e.kind.lower() == "death":
             st.update_character(cid, {"status": "dead"})
         saved.append(e.model_dump())
-    worlds, chars = st.promote_drafts(ctx.story_id)
-    lock_cast(ctx)  # canon characters always keep their approved face
-    for cid in cast_ids:
-        st.update_character(cid, {"timeline_position": f"after {ctx.story_id}"})
-    st.update_story(ctx.story_id, {"status": "published"})
-    ctx.write_json("kb_changes.json", {"events": saved, "worlds_made_canon": worlds, "characters_made_canon": chars})
+    lock_cast(ctx)
+    report = ctx.read_raw("final_report.json")
+    st.update_episode(ctx.story_id, {"recap": out.recap, "status": "published", "video": report.get("episode")})
+    if ctx.embedder:
+        ctx.embedder.index("episodes", st.find("episodes", {"episode_id": ctx.story_id})[0])
+    ctx.write_json("kb_changes.json", {"recap": out.recap, "events": saved})

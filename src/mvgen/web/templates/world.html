@@ -1,79 +1,128 @@
 {% extends "base.html" %}
-{% block title %}{{ world.name }} · Multiverse Studio{% endblock %}
+{% import "_macros.html" as m %}
+{% block title %}{{ w.name }} · Multiverse Studio{% endblock %}
 {% block body %}
-{% set imgs = world.images or {} %}
-<p class="crumbs"><a href="/">Worlds</a> / {{ world.world_id }}</p>
+{% set style = (w.images or {}).get('style') %}
+<p class="crumbs"><a href="/">Worlds</a> / {{ w.name }}</p>
 <section class="hero">
-  <div>
-    <h1>{{ world.name }} <span class="pill {{ world.canon_status }}">{{ world.canon_status }}</span></h1>
-    <p class="muted">{{ world.world_id }} · {{ world.era }} · year {{ world.current_year }} ({{ world.calendar }})
-      {% if world.created_by_story %}· created by <a href="/stories/{{ world.created_by_story }}">{{ world.created_by_story }}</a>{% endif %}</p>
-    <p>{{ world.description }}</p>
+  <div style="flex:1;min-width:320px">
+    <h1>{{ w.name }}</h1>
+    <p class="lead">{{ w.summary }}</p>
+    <div class="chips">
+      <span class="pill">{{ presets.ART_STYLE_INDEX[w.basics.art_style].label if w.basics.art_style in presets.ART_STYLE_INDEX else '' }}</span>
+      <span class="pill">{{ presets.TECH_INDEX[w.basics.tech].label if w.basics.tech in presets.TECH_INDEX else '' }}</span>
+      <span class="pill">{{ presets.MAGIC_INDEX[w.basics.magic].label if w.basics.magic in presets.MAGIC_INDEX else '' }}</span>
+      {% if w.calendar %}<span class="pill">Year {{ w.calendar.current_year }} · {{ w.calendar.name }}</span>{% endif %}
+    </div>
   </div>
+  <div class="actions"><a class="btn primary" href="/worlds/{{ w.world_id }}/stories/new">＋ New story</a><a class="btn" href="/worlds/{{ w.world_id }}/setup">Edit world</a></div>
 </section>
 
-<div class="gallery wide">
-  {% for key in ['view_3_surface', 'view_2_planet', 'view_1_star_system'] %}
-  {% if imgs.get(key) is present %}
-  <figure><a href="{{ imgs[key]|media }}"><img src="{{ imgs[key]|media }}" alt="{{ key }}" loading="lazy"></a><figcaption>{{ key }}</figcaption></figure>
-  {% endif %}
+<nav class="tabs">
+  {% for key, label in [('map', 'Map'), ('stories', 'Stories (' ~ stories|length ~ ')'), ('characters', 'Characters (' ~ characters|length ~ ')'), ('places', 'Places & artifacts (' ~ places|length ~ ')'), ('about', 'About')] %}
+  <a href="?tab={{ key }}" class="{{ 'on' if tab == key else '' }}">{{ label }}</a>
+  {% endfor %}
+</nav>
+
+{% if tab == 'map' %}
+<div class="cols-2-1">
+  <div>
+    <div class="mapwrap">{{ map_svg|safe }}</div>
+    <div class="legend">{% for t in terrains %}{% if w.regions|selectattr('terrain', 'equalto', t)|list %}<span><i style="background: {{ {'plains':'#d9d2a0','forest':'#9dbb84','mountains':'#bdb3a4','desert':'#e8cf98','swamp':'#a3b08a','tundra':'#e4e8e6','hills':'#c5c58f','coast':'#d6d7ac','islands':'#cfd9a6','jungle':'#86ad74'}[t] }}"></i>{{ t }}</span>{% endif %}{% endfor %}
+      <span>· Click a place to open it.</span></div>
+  </div>
+  <div class="stack">
+    {% for r in w.regions %}
+    <div class="panel"><div class="row between"><h3>{{ r.name }}</h3><span class="pill">{{ r.kind }}</span></div>
+      <p class="small">{{ r.description }}</p>
+      {% if r.ruler %}<p class="tiny muted">Ruled by {{ r.ruler }}</p>{% endif %}
+      {% set here = places|selectattr('region', 'equalto', r.name)|list %}
+      {% if here %}<div class="chips">{% for p in here %}{{ m.chip_place(p) }}{% endfor %}</div>{% endif %}
+    </div>
+    {% endfor %}
+  </div>
+</div>
+
+{% elif tab == 'stories' %}
+<div class="grid">
+  <a class="card new" href="/worlds/{{ w.world_id }}/stories/new">＋ New story</a>
+  {% for s in stories %}
+  <a class="card" href="/stories/{{ s.story_id }}">
+    <div class="card-body">
+      <div class="row between"><h3>{{ s.title or 'Untitled story' }}</h3><span class="pill {{ 'ok' if s.step == 'episodes' else 'warn' }}">{{ s.step }}</span></div>
+      <p>{{ (s.outline or {}).logline or s.idea }}</p>
+      <p class="tiny">{{ s.episodes|length }} episodes · {{ s.episodes|selectattr('status', 'equalto', 'published')|list|length }} published{% if s.quick %} · quick mode{% endif %}</p>
+    </div>
+  </a>
   {% endfor %}
 </div>
 
-<div class="cols">
-  <section>
-    <h2>Facts</h2>
-    <dl class="facts">
-      <dt>Technology</dt><dd>{{ world.technology }}</dd>
-      <dt>Magic</dt><dd>{{ world.magic or 'none' }}</dd>
-      <dt>Visual style</dt><dd>{{ world.visual_style }}</dd>
-      <dt>Rules</dt><dd><ul>{% for r in world.rules or [] %}<li>{{ r }}</li>{% endfor %}</ul></dd>
-      <dt>Never here</dt><dd>{{ (world.forbidden_terms or [])|join(', ') }}</dd>
-      <dt>Star system</dt><dd>{{ (world.star_system or {}).get('description', '') }}</dd>
-    </dl>
-    <h2>Places</h2>
-    <ul>{% for l in world.key_locations or [] %}<li><strong>{{ l.name }}</strong>: {{ l.description }}</li>{% endfor %}</ul>
-  </section>
-  <section>
-    <h2>Species</h2>
-    {% set sp_imgs = imgs.get('species') or {} %}
-    {% for sp in [world.main_species] + (world.other_species or []) if sp %}
-    <div class="species">
-      {% if sp_imgs.get(sp.name) is present %}<img src="{{ sp_imgs[sp.name]|media }}" alt="{{ sp.name }}" loading="lazy">{% endif %}
-      <div><strong>{{ sp.name }}</strong> <span class="muted small">{{ sp.status }}</span><p class="small">{{ sp.description }}</p></div>
-    </div>
-    {% endfor %}
-  </section>
-</div>
-
-<h2>Characters</h2>
-<div class="grid small-cards">
+{% elif tab == 'characters' %}
+<div class="grid small">
   {% for c in characters %}
-  {% set ci = c.images or {} %}
-  <a class="card" href="/characters/{{ c.character_id }}">
-    {% if ci.get('portrait_face') is present %}<img src="{{ ci.portrait_face|media }}" alt="{{ c.name }}" loading="lazy">
-    {% elif ci.get('front') is present %}<img src="{{ ci.front|media }}" alt="{{ c.name }}" loading="lazy">
-    {% else %}<div class="ph">no image yet</div>{% endif %}
+  {% set img = (c.images or {}).get('portrait_face') or (c.images or {}).get('front') %}
+  <a class="card portrait" href="/characters/{{ c.character_id }}">
+    {% if img is present %}<img src="{{ img|media }}" alt="" loading="lazy">{% else %}<div class="ph">not drawn yet</div>{% endif %}
     <div class="card-body">
-      <div class="row"><strong>{{ c.name }}</strong>{% if (c.identity or {}).get('locked') %}<span class="pill locked" title="look locked">locked</span>{% endif %}</div>
-      <div class="muted small">{{ c.character_id }} · {{ c.role }} · {{ c.status }}</div>
+      <div class="row between"><strong>{{ c.name }}</strong>{% if c.status == 'dead' %}<span class="pill dead">dead</span>{% elif (c.identity or {}).locked %}<span class="pill locked">locked</span>{% endif %}</div>
+      <p>{{ c.role }}{% if c.linked_from %} · {{ c.linked_from.kind }}{% endif %}</p>
     </div>
   </a>
-  {% else %}<p class="empty">No characters yet.</p>{% endfor %}
+  {% else %}<p class="empty">No characters yet. Stories bring them in.</p>{% endfor %}
 </div>
 
-<h2>Stories in this world</h2>
-<table class="list">
-  <tr><th>Story</th><th>Title</th><th>Status</th></tr>
-  {% for s in stories %}
-  <tr><td><a href="/stories/{{ s.story_id }}">{{ s.story_id }}</a></td><td>{{ s.title or '' }}</td><td><span class="pill {{ s.status }}">{{ s.status }}</span></td></tr>
-  {% else %}<tr><td colspan="3" class="empty">None yet.</td></tr>{% endfor %}
-</table>
+{% elif tab == 'places' %}
+<div class="row between"><h2 style="margin-top:0">Places</h2>
+  <form method="post" action="/worlds/{{ w.world_id }}/draw"><button class="small">Redraw the style picture and every place</button></form></div>
+<div class="grid">
+  {% for p in places %}
+  {% set img = (p.images or {}).get('main') %}
+  <a class="card" href="/places/{{ p.place_id }}">
+    {% if img is present %}<img src="{{ img|media }}" alt="" loading="lazy">{% else %}<div class="ph">picture not drawn yet</div>{% endif %}
+    <div class="card-body"><div class="row between"><strong>{{ p.name }}</strong><span class="pill">{{ p.kind }}</span></div>
+      <p>{{ p.region }} · {{ p.description }}</p></div>
+  </a>
+  {% endfor %}
+</div>
+<details class="panel" style="margin-top:1rem"><summary><strong>＋ Add a place</strong></summary>
+  <form method="post" action="/worlds/{{ w.world_id }}/places">
+    <div class="f3"><div><label>Name</label><input name="p-name"></div><div><label>Kind</label><input name="p-kind" placeholder="village, castle, harbour…"></div>
+      <div><label>Region</label><select name="p-region">{% for r in w.regions %}<option>{{ r.name }}</option>{% endfor %}</select></div></div>
+    <div class="f2"><div><label>What happens here</label><textarea name="p-description"></textarea></div><div><label>How it looks</label><textarea name="p-visual"></textarea></div></div>
+    <p><button class="primary">Add and draw</button></p>
+  </form>
+</details>
+<h2>Artifacts</h2>
+{% if relics %}<ul class="clean panel">{% for r in relics %}<li><strong>{{ r.name }}</strong> — {{ r.description }}{% if r.owner %} <span class="muted small">(owned by {{ r.owner }})</span>{% endif %}</li>{% endfor %}</ul>
+{% else %}<p class="empty">No artifacts yet.</p>{% endif %}
+<details class="panel" style="margin-top:1rem"><summary><strong>＋ Add an artifact</strong></summary>
+  <form method="post" action="/worlds/{{ w.world_id }}/relics">
+    <div class="f3"><div><label>Name</label><input name="r-name"></div><div><label>What it is</label><input name="r-description"></div><div><label>How it looks</label><input name="r-visual"></div></div>
+    <p><button class="primary">Add</button></p>
+  </form>
+</details>
 
-<h2>Timeline</h2>
-<ol class="timeline">
-  {% for e in events %}
-  <li><span class="pill">{{ e.kind }}</span> {{ e.detail }} <span class="muted small">{{ e.character_id or 'world' }} · <a href="/stories/{{ e.story_id }}">{{ e.story_id }}</a></span></li>
-  {% else %}<li class="empty">No recorded events yet.</li>{% endfor %}
-</ol>
+{% elif tab == 'about' %}
+<div class="cols-2-1">
+  <div class="stack">
+    {% if style is present %}<img class="portrait" src="{{ style|media }}" alt="style picture">{% endif %}
+    <div class="panel"><h2>Rules</h2><ul>{% for r in w.rules %}<li>{{ r }}</li>{% endfor %}</ul></div>
+    <div class="panel"><h2>Factions</h2>
+      <ul class="clean">{% for f in w.factions or [] %}<li><strong>{{ f.name }}</strong>{% if f.region %} <span class="muted small">· {{ f.region }}</span>{% endif %}<br><span class="small">{{ f.description }}</span><br><span class="small muted">Goal: {{ f.goal }}</span></li>{% endfor %}</ul></div>
+    <div class="panel"><h2>Timeline</h2>
+      <ul class="clean">{% for e in events %}<li><span class="pill">{{ e.kind }}</span> {{ e.detail }}</li>{% else %}<li class="empty">Nothing recorded yet. Published episodes add their lasting events here.</li>{% endfor %}</ul></div>
+  </div>
+  <div class="stack">
+    <div class="panel"><h2>Look</h2><p class="small">{{ w.visual_style }}</p></div>
+    <div class="panel"><h2>Calendar</h2><p>{{ (w.calendar or {}).name }}, year {{ (w.calendar or {}).current_year }}</p><p class="small muted">{{ (w.calendar or {}).description }}</p></div>
+    <div class="panel"><h2>Species</h2>
+      {% set sp = w.main_species or {} %}<h3>{{ sp.name }}</h3><p class="small">{{ sp.description }}</p><p class="small muted">{{ sp.appearance }}</p>
+      {% for o in w.other_species or [] %}<h3 style="margin-top:.8rem">{{ o.name }}</h3><p class="small">{{ o.description }}</p>{% endfor %}</div>
+    <div class="panel"><h2>Sky</h2>{% set sun = w.solar_system or {} %}
+      <p><strong>{{ sun.name }}</strong> — {{ sun.description }}</p>
+      <ul class="clean">{% for s in sun.stars or [] %}<li>☀ <strong>{{ s.name }}</strong> <span class="small">{{ s.description }}</span></li>{% endfor %}
+      {% for p in w.planets or [] %}<li>{{ '🏠' if p.is_home_world else '●' }} <strong>{{ p.name }}</strong> <span class="small">{{ p.description }}{% if p.moons %} · moons: {{ p.moons|join(', ') }}{% endif %}</span></li>{% endfor %}</ul></div>
+  </div>
+</div>
+{% endif %}
 {% endblock %}

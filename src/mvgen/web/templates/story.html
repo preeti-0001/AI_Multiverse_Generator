@@ -1,151 +1,234 @@
 {% extends "base.html" %}
-{% block title %}{{ story.story_id }} {{ story.title or '' }} · Multiverse Studio{% endblock %}
-{% block head %}{% if active_job %}<meta http-equiv="refresh" content="5">{% endif %}{% endblock %}
+{% import "_macros.html" as m %}
+{% block title %}{{ s.title or 'New story' }} · {{ w.name }}{% endblock %}
 {% block body %}
-{% set gate = packet.gate %}
-<p class="crumbs"><a href="/">Stories</a> / {{ story.story_id }}</p>
+{% set ap = s.approvals or {} %}
+{% set o = s.outline or {} %}
+<p class="crumbs"><a href="/">Worlds</a> / <a href="/worlds/{{ w.world_id }}?tab=stories">{{ w.name }}</a> / {{ s.title or 'new story' }}</p>
 <section class="hero">
-  <div>
-    <h1>{{ story.title or 'Untitled story' }} <span class="pill {{ story.status }}">{{ story.status }}</span></h1>
-    <p class="muted">{{ story.story_id }} · seed {{ story.seed }}
-      {% if world %}· world <a href="/worlds/{{ world.world_id }}">{{ world.world.name }}</a>{% if world.created %} (new){% endif %}{% endif %}
-      {% if cast %}· cast {% for m in cast.members %}<a href="/characters/{{ m.character_id }}">{{ m.name }}</a>{% if not loop.last %}, {% endif %}{% endfor %}{% endif %}</p>
-  </div>
-  <div class="actions">
-    {% if active_job %}
-      <span class="pill running">{{ active_job.status }} · {{ active_job.job_id }}</span>
-    {% elif not gate and story.status != 'published' %}
-      <form method="post" action="/stories/{{ story.story_id }}/run" class="inline"><button class="primary">Run</button></form>
-    {% endif %}
-  </div>
+  <div style="flex:1;min-width:300px"><h1>{{ s.title or 'A new story' }}</h1>
+    <p class="lead">{{ o.logline or s.idea }}</p></div>
+  <form method="post" action="/stories/{{ s.story_id }}/quick" class="row">
+    <label class="inline" title="accept every step automatically"><input type="checkbox" name="quick" value="1" {% if s.quick %}checked{% endif %} onchange="this.form.submit()"> Quick mode</label>
+  </form>
 </section>
 
-<ol class="pipeline">
-  {% for s in stages %}
-  <li class="st {{ s.status }}{% if s.gate %} gate{% endif %}" title="{{ s.error or '' }}">
-    <span>{{ s.stage }}</span>
-    {% if s.gate %}<em class="{% if s.approved %}ok{% else %}wait{% endif %}">{{ s.gate }} {% if s.approved %}approved{% else %}review{% endif %}</em>{% endif %}
-  </li>
+<nav class="stepper">
+  {% for key, label, sub in [('outline', 'Outline', 'your idea, expanded'), ('cast', 'Cast', 'who is in it'), ('setting', 'Places & artifacts', 'where it happens'), ('episodes', 'Episodes', 'script and video')] %}
+  <a href="?step={{ key }}" class="{{ 'on' if step == key else ('done' if ap.get(key) else '') }}">{{ label }}<small>{{ sub }}</small></a>
   {% endfor %}
-</ol>
+</nav>
 
-{% for j in jobs[:1] if j.status == 'failed' %}
-<div class="flash bad">Last run failed: {{ j.error }}</div>
-{% endfor %}
+{# ------------------------------------------------------------------ outline #}
+{% if step == 'outline' %}
+{% if not s.outline %}
+<div class="panel tint"><div class="row"><span class="spinner"></span><strong>Writing the outline from your idea…</strong></div>
+  <p class="small muted">Your idea: {{ s.idea }}</p></div>
+{% else %}
+<form method="post" action="/stories/{{ s.story_id }}/outline">
+  <div class="section">
+    <div class="f2"><div><label>Title</label><input name="o-title" value="{{ o.title }}"></div><div><label>Tone</label><input name="o-tone" value="{{ o.tone }}"></div></div>
+    <label>Logline</label><input name="o-logline" value="{{ o.logline }}">
+    <label>Synopsis</label><textarea name="o-synopsis" class="tall">{{ o.synopsis }}</textarea>
+    <div class="f3"><div><label>Beginning</label><textarea name="o-beginning" class="tall">{{ o.beginning }}</textarea></div>
+      <div><label>Middle</label><textarea name="o-middle" class="tall">{{ o.middle }}</textarea></div>
+      <div><label>Ending</label><textarea name="o-ending" class="tall">{{ o.ending }}</textarea></div></div>
+    <p class="small muted">Your idea: {{ s.idea }}</p>
+  </div>
+  <div class="section">
+    <h2>Episodes</h2>
+    {% if ap.get('setting') %}<p class="small muted">The episodes exist now; edit each one on its own page. Changes here only affect the outline.</p>{% endif %}
+    {% for e in o.episodes or [] %}{% set i = loop.index0 %}
+    <div class="item">{{ m.tick('ep', i) }}<div>
+      <div class="row"><strong>Episode {{ loop.index }}</strong></div>
+      <input name="ep-{{ i }}-title" value="{{ e.title }}" style="margin:.3rem 0">
+      <textarea name="ep-{{ i }}-summary">{{ e.summary }}</textarea></div></div>
+    {% endfor %}
+    {% set n = (o.episodes or [])|length %}
+    <div class="item newrow">{{ m.newrow('ep', n) }}<span></span><div><input name="ep-{{ n }}-title" placeholder="＋ add an episode: title"><textarea name="ep-{{ n }}-summary" placeholder="what happens" style="margin-top:.3rem"></textarea></div></div>
+  </div>
+  <div class="bar"><div class="actions">
+    {% if not ap.get('outline') %}<button class="ok" name="action" value="approve">✓ Approve outline → choose the cast</button>{% endif %}
+    <button name="action" value="save">Save edits</button>
+    <input name="note" placeholder="Ask the AI to change something…" style="max-width:24rem"><button name="action" value="rewrite">↻ Rewrite</button>
+  </div></div>
+</form>
+{% endif %}
 
-{% if gate %}
-{% set g = packet.guide %}
-<section class="review">
-  <h2>Review: {{ g.title }}</h2>
-  <p>{{ g.intro }}</p>
-  {% for sec in packet.sections %}
-  <details class="sec" {% if loop.first %}open{% endif %}>
-    <summary>{{ sec.title }}</summary>
-    {% if sec.video %}<video controls preload="metadata" src="{{ sec.video|media }}"></video>{% endif %}
-    {% if sec.text %}<pre>{{ sec.text }}</pre>{% endif %}
-    {% if sec.images %}
-    <div class="gallery">
-      {% for label, rel in sec.images %}
-      {% if rel is present %}<figure><a href="{{ rel|media }}"><img src="{{ rel|media }}" alt="{{ label }}" loading="lazy"></a><figcaption>{{ label }}</figcaption></figure>{% endif %}
-      {% endfor %}
-    </div>
+{# ------------------------------------------------------------------ cast #}
+{% elif step == 'cast' %}
+{% if not ap.get('outline') %}<p class="empty">Approve the outline first.</p>
+{% elif s.cast and ap.get('cast') %}
+<p class="muted">The cast is approved. Pictures are drawn in the background (needs ComfyUI); open a character to see or edit them.</p>
+<div class="grid small">
+  {% for c in cast %}{% set img = (c.images or {}).get('portrait_face') %}
+  <a class="card portrait" href="/characters/{{ c.character_id }}">{% if img is present %}<img src="{{ img|media }}" alt="">{% else %}<div class="ph">being drawn…</div>{% endif %}
+    <div class="card-body"><strong>{{ c.name }}</strong><p>{{ c.story_role or c.role }}</p></div></a>
+  {% endfor %}
+</div>
+{% elif not s.cast_proposal %}
+<div class="panel tint"><div class="row"><span class="spinner"></span><strong>Choosing the cast…</strong> Existing characters of {{ w.name }} are considered first.</div></div>
+{% else %}
+<form method="post" action="/stories/{{ s.story_id }}/cast">
+  {% for mbr in s.cast_proposal %}{% set i = loop.index0 %}
+  <div class="section">
+    {% if mbr.kind == 'existing' %}
+      {% set c = mbr.doc or {} %}{% set img = (c.images or {}).get('portrait_face') %}
+      <div class="row" style="align-items:flex-start">
+        {% if img is present %}<img src="{{ img|media }}" alt="" style="width:84px;border-radius:10px">{% endif %}
+        <div style="flex:1"><div class="row"><h3>{{ mbr.name }}</h3><span class="pill ok">reused from {{ w.name }}</span></div>
+          <p class="small">{{ c.personality }}</p><p class="small muted">Why: {{ mbr.why }}</p>
+          <div class="f2"><div><label>Role in this story</label><input name="m{{ i }}-role" value="{{ mbr.role }}"></div></div></div>
+        <button class="ghost" name="action" value="remove:{{ i }}" title="remove">✕ Remove</button>
+      </div>
+    {% else %}
+      {% set sh = mbr.sheet %}
+      <div class="row between"><div class="row"><h3>{{ mbr.name }}</h3>
+        {% if mbr.linked_from %}<span class="pill run">{{ mbr.linked_from.kind }} from {{ (mbr.source or {}).name }}</span>{% else %}<span class="pill warn">new</span>{% endif %}</div>
+        <button class="ghost" name="action" value="remove:{{ i }}">✕ Remove</button></div>
+      <p class="small muted">{{ mbr.description }}{% if mbr.why %} · Why: {{ mbr.why }}{% endif %}</p>
+      {% if not sh %}
+        <div class="row"><span class="spinner"></span> Designing…</div>
+        <input type="hidden" name="m{{ i }}-role" value="{{ mbr.role }}">
+      {% else %}
+        <div class="f4"><div><label>Name</label><input name="m{{ i }}-name" value="{{ sh.name }}"></div><div><label>Role</label><input name="m{{ i }}-role" value="{{ mbr.role }}"></div>
+          <div><label>Species</label><input name="m{{ i }}-species" value="{{ sh.species }}"></div>
+          <div class="f2"><div><label>Gender</label><input name="m{{ i }}-gender" value="{{ sh.gender }}"></div><div><label>Age</label><input type="number" name="m{{ i }}-age" value="{{ sh.age }}"></div></div></div>
+        <label>Appearance (face and body; decides every picture of them)</label><textarea name="m{{ i }}-appearance">{{ sh.appearance }}</textarea>
+        <div class="f2"><div><label>Personality</label><textarea name="m{{ i }}-personality">{{ sh.personality }}</textarea></div><div><label>Voice</label><textarea name="m{{ i }}-voice">{{ sh.voice }}</textarea></div></div>
+        <label>History</label><textarea name="m{{ i }}-history">{{ sh.history }}</textarea>
+        <label>Outfits (the first is everyday clothing)</label>
+        {% for of in sh.outfits or [] %}{% set k = loop.index0 %}
+        <div class="item">{{ m.tick('m' ~ i ~ 'o', k) }}<div class="f2"><input name="m{{ i }}o-{{ k }}-name" value="{{ of.name }}"><input name="m{{ i }}o-{{ k }}-description" value="{{ of.description }}"></div></div>
+        {% endfor %}
+        {% set k = (sh.outfits or [])|length %}
+        <div class="item newrow">{{ m.newrow('m' ~ i ~ 'o', k) }}<span></span><div class="f2"><input name="m{{ i }}o-{{ k }}-name" placeholder="＋ outfit name"><input name="m{{ i }}o-{{ k }}-description" placeholder="clothing"></div></div>
+        <div class="ask"><input name="m{{ i }}-note" placeholder="Ask the AI to change this character…"><button class="small" name="action" value="redesign:{{ i }}">↻ Redesign</button></div>
+      {% endif %}
     {% endif %}
-  </details>
+  </div>
   {% endfor %}
 
   <div class="cols">
-    <div>
-      <h3>Check</h3>
-      <ul class="checklist">
-        {% for q in g.checklist %}<li><label><input type="checkbox"> {{ q }}</label></li>{% endfor %}
-      </ul>
-      <form method="post" action="/stories/{{ story.story_id }}/approve" class="box">
-        <h3>Approve</h3>
-        <p class="small muted">{{ g.approve_effect }}</p>
-        <input name="comment" placeholder="comment (optional)">
-        {% if gate == 'screenplay' and continuity and not continuity.passed %}
-        <label class="small"><input type="checkbox" name="force" value="1"> approve despite continuity errors</label>
-        {% endif %}
-        <label class="small"><input type="checkbox" name="and_run" value="1" checked> continue the run</label>
-        <button class="primary">Approve {{ gate }}</button>
-      </form>
-    </div>
-    <div>
-      <form method="post" action="/stories/{{ story.story_id }}/revise" class="box">
-        <h3>Request changes</h3>
-        <p class="small muted">Write an instruction. The next run redoes that part from its current version plus your note,
-          and keeps everything else. Notes stay attached, so later re-runs still follow them.</p>
-        <select name="item">
-          {% for t in packet.targets %}<option value="{{ t.stage }}::{{ t.target }}">{{ t.stage }}: {{ t.label }}</option>{% endfor %}
-        </select>
-        <textarea name="note" rows="3" required placeholder="e.g. Make Mira ten years older, with grey streaks in her hair"></textarea>
-        <label class="small"><input type="checkbox" name="and_run" value="1" checked> apply now (start a run)</label>
-        <button>Save note</button>
-      </form>
-      <form method="post" action="/stories/{{ story.story_id }}/reject" class="box" onsubmit="return confirm('Throw away this stage and everything after it?')">
-        <h3>Start a part over</h3>
-        <select name="stage">{% for s in stage_list %}{% if s != 'publish' %}<option>{{ s }}</option>{% endif %}{% endfor %}</select>
-        <button class="danger">Redo from this stage</button>
-      </form>
-      <p class="small">Or edit directly:
-        {% if world and world.created %}<a href="/stories/{{ story.story_id }}/edit/world">world</a> ·{% endif %}
-        {% for m in (cast.members if cast else []) if m.is_new %}<a href="/stories/{{ story.story_id }}/edit/character:{{ m.character_id }}">{{ m.name }}</a> · {% endfor %}
-        {% for n in editable if n in artifacts %}<a href="/stories/{{ story.story_id }}/edit/{{ n }}">{{ n }}</a>{% if not loop.last %} · {% endif %}{% endfor %}
-      </p>
-    </div>
+    <div class="panel tint"><h3>＋ Someone from {{ w.name }}</h3>
+      {% if world_chars %}
+      <select name="add-character">{% for c in world_chars %}<option value="{{ c.character_id }}">{{ c.name }} ({{ c.role }}){% if c.status == 'dead' %} — dead{% endif %}</option>{% endfor %}</select>
+      <input name="add-role" placeholder="role in this story" style="margin-top:.4rem">
+      <p><button class="small" name="action" value="add_existing">Add</button></p>
+      {% else %}<p class="empty">No other characters in this world yet.</p>{% endif %}</div>
+    <div class="panel tint"><h3>＋ From another world</h3>
+      {% if other_chars %}
+      <select name="link-character">{% for c in other_chars %}<option value="{{ c.character_id }}">{{ c.name }} — {{ c.world_name }}</option>{% endfor %}</select>
+      <div class="f2" style="margin-top:.4rem"><select name="link-kind">{% for k in link_kinds %}<option value="{{ k }}">{{ k }}</option>{% endfor %}</select><input name="link-name" placeholder="name here (optional)"></div>
+      <input name="link-role" placeholder="role in this story" style="margin-top:.4rem">
+      <p class="tiny muted">Transmigrated: same body and memories, dressed for this world. Reincarnated: reborn as someone new, linked to the original.</p>
+      <p><button class="small" name="action" value="add_linked">Bring them</button></p>
+      {% else %}<p class="empty">No characters in other worlds yet.</p>{% endif %}</div>
+    <div class="panel tint"><h3>＋ A new character</h3>
+      <input name="new-name" placeholder="name"><input name="new-role" placeholder="role" style="margin-top:.4rem">
+      <textarea name="new-description" placeholder="who they are, in a sentence" style="margin-top:.4rem"></textarea>
+      <p><button class="small" name="action" value="add_new">Design them</button></p></div>
   </div>
-</section>
+
+  <div class="bar"><div class="actions">
+    <button class="ok" name="action" value="approve">✓ Approve cast → choose places</button>
+    <button name="action" value="save">Save edits</button>
+    <input name="note" placeholder="Ask for a different cast…" style="max-width:22rem"><button name="action" value="rechoose">↻ Choose again</button>
+  </div></div>
+</form>
 {% endif %}
 
-{% if notes %}
-<h2>Reviewer notes</h2>
-<table class="list">
-  <tr><th>Note</th><th>Stage</th><th>Item</th><th>Text</th><th>At</th></tr>
-  {% for n in notes %}<tr><td>{{ n.note_id }}</td><td>{{ n.stage }}</td><td>{{ n.target or '-' }}</td><td>{{ n.note }}</td><td class="small muted">{{ n.created_at }}</td></tr>{% endfor %}
-</table>
+{# ------------------------------------------------------------------ setting #}
+{% elif step == 'setting' %}
+{% if not ap.get('cast') %}<p class="empty">Approve the cast first.</p>
+{% elif ap.get('setting') %}
+<p class="muted">The places and artifacts are approved. New places are drawn in the background.</p>
+<div class="cols-2-1">
+  <div class="grid">
+    {% for p in chosen_places %}{% set img = (p.images or {}).get('main') %}
+    <a class="card" href="/places/{{ p.place_id }}">{% if img is present %}<img src="{{ img|media }}" alt="">{% else %}<div class="ph">being drawn…</div>{% endif %}
+      <div class="card-body"><strong>{{ p.name }}</strong><p>{{ p.region }} · {{ p.description }}</p></div></a>
+    {% endfor %}
+  </div>
+  <div class="stack">{% if map_svg %}<div class="mapwrap">{{ map_svg|safe }}</div>{% endif %}
+    <div class="panel"><h3>Artifacts</h3><ul class="clean">{% for r in relics %}<li><strong>{{ r.name }}</strong> — <span class="small">{{ r.description }}</span></li>{% else %}<li class="empty">none</li>{% endfor %}</ul></div></div>
+</div>
+{% elif not s.setting_proposal %}
+<div class="panel tint"><div class="row"><span class="spinner"></span><strong>Choosing places and artifacts…</strong> Existing places are reused whenever they fit.</div></div>
+{% else %}
+<form method="post" action="/stories/{{ s.story_id }}/setting">
+  <h2 style="margin-top:0">Places</h2>
+  <div class="grid">
+    {% for p in prop.places %}{% set i = loop.index0 %}
+    {% if p.kind == 'existing' %}{% set d = p.doc or {} %}{% set img = (d.images or {}).get('main') %}
+    <div class="card">{% if img is present %}<img src="{{ img|media }}" alt="">{% else %}<div class="ph">no picture yet</div>{% endif %}
+      <div class="card-body"><div class="row between"><strong>{{ p.name }}</strong><span class="pill ok">reused</span></div>
+        <p>{{ d.region }} · {{ p.why }}</p><button class="ghost small" name="action" value="remove_place:{{ i }}">✕ Remove</button></div></div>
+    {% else %}
+    <div class="card"><div class="card-body">
+      <div class="row between"><span class="pill warn">new place</span><button class="ghost small" name="action" value="remove_place:{{ i }}">✕</button></div>
+      <label>Name</label><input name="p{{ i }}-name" value="{{ p.name }}">
+      <div class="f2"><div><label>Kind</label><input name="p{{ i }}-kind" value="{{ p.kind }}"></div>
+        <div><label>Region</label><select name="p{{ i }}-region">{% for r in w.regions %}<option {% if r.name == p.region %}selected{% endif %}>{{ r.name }}</option>{% endfor %}</select></div></div>
+      <label>What happens here</label><textarea name="p{{ i }}-description">{{ p.description }}</textarea>
+      <label>How it looks</label><textarea name="p{{ i }}-visual">{{ p.visual }}</textarea>
+      <p class="tiny muted">Why: {{ p.why }}</p></div></div>
+    {% endif %}
+    {% endfor %}
+  </div>
+  <div class="cols" style="margin-top:1rem">
+    <div class="panel tint"><h3>＋ An existing place</h3>
+      {% if world_places %}<select name="add-place">{% for p in world_places %}<option value="{{ p.place_id }}">{{ p.name }} ({{ p.region }})</option>{% endfor %}</select>
+      <p><button class="small" name="action" value="add_place">Add</button></p>{% else %}<p class="empty">All of the world's places are chosen.</p>{% endif %}</div>
+    <div class="panel tint"><h3>＋ A new place</h3>
+      <div class="f2"><input name="np-name" placeholder="name"><select name="np-region">{% for r in w.regions %}<option>{{ r.name }}</option>{% endfor %}</select></div>
+      <input name="np-kind" placeholder="kind" style="margin-top:.4rem"><input name="np-visual" placeholder="how it looks" style="margin-top:.4rem">
+      <p><button class="small" name="action" value="new_place">Add</button></p></div>
+  </div>
+
+  <h2>Artifacts</h2>
+  <div class="section">
+    {% for r in prop.relics %}{% set i = loop.index0 %}
+    <div class="row" style="align-items:flex-start;padding:.5rem 0;border-top:1px solid #efebe3">
+      {% if r.kind == 'existing' %}<div style="flex:1"><strong>{{ r.name }}</strong> <span class="pill ok">reused</span></div>
+      {% else %}<div style="flex:1" class="f4"><input name="r{{ i }}-name" value="{{ r.name }}"><input name="r{{ i }}-description" value="{{ r.description }}"><input name="r{{ i }}-visual" value="{{ r.visual }}">
+        <select name="r{{ i }}-owner"><option value="">no owner</option>{% for c in cast %}<option value="{{ c.character_id }}" {% if c.character_id == r.owner %}selected{% endif %}>{{ c.name }}</option>{% endfor %}</select></div>{% endif %}
+      <button class="ghost small" name="action" value="remove_relic:{{ i }}">✕</button>
+    </div>
+    {% else %}<p class="empty">No artifacts.</p>{% endfor %}
+    <div class="f4" style="margin-top:.6rem"><input name="nr-name" placeholder="＋ new artifact"><input name="nr-description" placeholder="what it is"><input name="nr-visual" placeholder="how it looks"><button class="small" name="action" value="new_relic">Add</button></div>
+    {% if world_relics %}<div class="ask"><select name="add-relic">{% for r in world_relics %}<option value="{{ r.relic_id }}">{{ r.name }}</option>{% endfor %}</select><button class="small" name="action" value="add_relic">Add existing</button></div>{% endif %}
+  </div>
+
+  <div class="bar"><div class="actions">
+    <button class="ok" name="action" value="approve">✓ Approve → episodes</button>
+    <button name="action" value="save">Save edits</button>
+    <input name="note" placeholder="Ask for different places…" style="max-width:22rem"><button name="action" value="rechoose">↻ Choose again</button>
+  </div></div>
+</form>
 {% endif %}
 
-{% if final %}
-<h2>Episode</h2>
-<video class="episode" controls preload="metadata" src="{{ final.episode|media }}"></video>
-<p class="muted small">{{ final.actual_seconds }}s · {{ final.shots }} shots ({{ final.video_shots }} video, {{ final.still_shots }} still) · {{ final.dialogue_lines }} lines</p>
-{% endif %}
-
-{% if shots %}
-<h2>Shots</h2>
-<div class="gallery shots">
-  {% for s in shots.shots %}
-  {% set kf = 'stories/' ~ story.story_id ~ '/assets/keyframes/' ~ s.shot_id ~ '.png' %}
-  <figure>
-    {% if kf is present %}<a href="{{ kf|media }}"><img src="{{ kf|media }}" alt="{{ s.shot_id }}" loading="lazy"></a>{% else %}<div class="ph">not drawn yet</div>{% endif %}
-    <figcaption><strong>{{ s.shot_id }}</strong> {{ s.shot_type }} · {{ s.duration }}s · {{ s.mode }}<br>
-      <span class="small">{{ s.visual_description }}</span>
-      {% for l in s.lines %}<br><span class="small muted">{{ l.speaker or 'Narrator' }}: “{{ l.text }}”</span>{% endfor %}</figcaption>
-  </figure>
+{# ------------------------------------------------------------------ episodes #}
+{% else %}
+{% if not ap.get('setting') %}<p class="empty">Approve the places first.</p>
+{% else %}
+<div class="stack">
+  {% for e in episodes %}
+  <a class="panel" href="/episodes/{{ e.episode_id }}" style="display:block;color:inherit;text-decoration:none">
+    <div class="row between"><h3>Episode {{ e.n }}: {{ e.title }}</h3><span class="pill {{ e.status }}">{{ e.status|replace('_', ' ') }}</span></div>
+    <p class="small">{{ e.recap or e.summary }}</p>
+    <p class="tiny muted">{{ e.minutes }} minutes{% if e.script %} · {{ e.script.scenes|length }} scenes{% endif %}</p>
+  </a>
   {% endfor %}
 </div>
-{% endif %}
-
-{% if script %}
-<details class="sec"><summary>Script</summary><pre>{{ script }}</pre></details>
-{% endif %}
-{% if bible %}
-<details class="sec"><summary>Story bible</summary><pre>{{ bible }}</pre></details>
-{% endif %}
-{% if plan %}
-<details class="sec"><summary>Plan</summary><pre>{{ plan|pretty }}</pre></details>
-{% endif %}
-{% if continuity %}
-<details class="sec"><summary>Continuity ({{ 'passed' if continuity.passed else 'FAILED' }})</summary>
-  <ul>{% for f in continuity.findings %}<li class="{{ f.level }}">[{{ f.level }}] {{ f.scene_id or '' }} {{ f.check }}: {{ f.message }}</li>{% else %}<li>No findings.</li>{% endfor %}</ul>
+<details class="panel" style="margin-top:1.2rem"><summary><strong>＋ Add an episode</strong></summary>
+  <form method="post" action="/stories/{{ s.story_id }}/episodes">
+    <p class="small muted">Write a title and summary yourself, or leave them empty (optionally with a wish) and the AI suggests the next episode from the story so far.</p>
+    <div class="f2"><div><label>Title</label><input name="title"></div><div><label>Wish for the AI (optional)</label><input name="wish" placeholder="e.g. a quiet episode before the storm"></div></div>
+    <label>Summary</label><textarea name="summary"></textarea>
+    <p><button class="primary">Add episode</button></p>
+  </form>
 </details>
 {% endif %}
-<details class="sec"><summary>All files ({{ artifacts|length }})</summary>
-  <ul class="cols3 small">{% for n in artifacts %}<li><a href="/api/stories/{{ story.story_id }}/artifacts/{{ n }}">{{ n }}</a>{% if n in editable or n.startswith('scenes/') %} · <a href="/stories/{{ story.story_id }}/edit/{{ n }}">edit</a>{% endif %}</li>{% endfor %}</ul>
-</details>
-{% if approvals %}
-<details class="sec"><summary>Approvals</summary>
-  <ul>{% for k, v in approvals.items() %}<li><strong>{{ k }}</strong> at {{ v.approved_at }}{% if v.forced %} (forced){% endif %}{% if v.comment %}: {{ v.comment }}{% endif %}</li>{% endfor %}</ul>
-</details>
 {% endif %}
 {% endblock %}

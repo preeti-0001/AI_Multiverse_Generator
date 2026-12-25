@@ -1,0 +1,182 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m %}
+{% block title %}Episode {{ ep.n }}: {{ ep.title }} · {{ s.title }}{% endblock %}
+{% block body %}
+{% set script = ep.script or {} %}
+{% set cont = ep.continuity or {} %}
+{% set approved = ep.status not in ('planned', 'scripting', 'script_ready') %}
+<p class="crumbs"><a href="/">Worlds</a> / <a href="/worlds/{{ w.world_id }}?tab=stories">{{ w.name }}</a> / <a href="/stories/{{ s.story_id }}?step=episodes">{{ s.title }}</a> / episode {{ ep.n }}</p>
+<section class="hero">
+  <div style="flex:1;min-width:300px"><h1>Episode {{ ep.n }}: {{ ep.title }} <span class="pill {{ ep.status }}">{{ ep.status|replace('_', ' ') }}</span></h1>
+    <p class="lead">{{ script.summary or ep.summary }}</p>
+    <p class="small muted">{{ ep.minutes }} minutes{% if script.scenes %} · {{ script.scenes|length }} scenes{% endif %}{% if s.quick %} · quick mode{% endif %}</p></div>
+  <div class="actions">
+    {% for e in siblings %}{% if e.n == ep.n - 1 %}<a class="btn small" href="/episodes/{{ e.episode_id }}">← Episode {{ e.n }}</a>{% endif %}{% endfor %}
+    {% for e in siblings %}{% if e.n == ep.n + 1 %}<a class="btn small" href="/episodes/{{ e.episode_id }}">Episode {{ e.n }} →</a>{% endif %}{% endfor %}
+  </div>
+</section>
+
+{% if ep.status == 'published' and ep.video is present %}
+<div class="panel"><h2>Finished episode</h2><video class="episode" controls preload="metadata" src="{{ ep.video|media }}"></video>
+  {% if ep.recap %}<p class="small" style="margin-top:.8rem"><strong>Recap:</strong> {{ ep.recap }}</p>{% endif %}</div>
+{% endif %}
+
+<details class="panel"><summary><strong>Title, summary and length</strong></summary>
+  <form method="post" action="/episodes/{{ ep.episode_id }}/script">
+    <div class="f3"><div><label>Title</label><input name="title" value="{{ ep.title }}"></div>
+      <div><label>Minutes</label><select name="minutes">{% for n in [2, 3, 4, 5] %}<option value="{{ n }}" {% if n == ep.minutes|int %}selected{% endif %}>{{ n }} minutes</option>{% endfor %}</select></div></div>
+    <label>What happens</label><textarea name="summary">{{ ep.summary }}</textarea>
+    <p><button name="action" value="meta">Save</button></p>
+  </form>
+</details>
+
+<h2>Script</h2>
+{% if not script.scenes %}
+  {% if ep.status == 'scripting' %}<div class="panel tint"><div class="row"><span class="spinner"></span><strong>Writing the script…</strong></div></div>
+  {% else %}
+  <form method="post" action="/episodes/{{ ep.episode_id }}/script" class="panel">
+    <p>The AI plans the scenes first (where, when, who wears what), then writes each scene's action and dialogue.</p>
+    <div class="ask"><input name="note" placeholder="Anything it should know? (optional)"><button class="primary" name="action" value="write">Write the script</button></div>
+  </form>
+  {% endif %}
+{% else %}
+
+{% if cont.findings %}
+<div class="panel {{ 'tint' if cont.passed else '' }}" style="{{ '' if cont.passed else 'border-color:#e7b4ae' }}">
+  <h3>Continuity check: {% if cont.passed %}<span class="pill ok">no errors</span>{% else %}<span class="pill bad">errors to fix</span>{% endif %}</h3>
+  <ul class="findings clean">{% for f in cont.findings %}<li class="{{ f.level }}">{{ '⛔' if f.level == 'error' else ('⚠' if f.level == 'warning' else 'ℹ') }} {% if f.scene_id %}<strong>{{ f.scene_id }}:</strong> {% endif %}{{ f.message }}</li>{% endfor %}</ul>
+</div>
+{% endif %}
+
+{% for sc in script.scenes %}{% set i = loop.index0 %}
+{% set place = places.get(sc.place_id) or {} %}{% set pimg = (place.images or {}).get('main') %}
+<div class="scene" id="scene-{{ i }}">
+  <div class="scene-head">
+    {% if pimg is present %}<img src="{{ pimg|media }}" alt="">{% else %}<div class="ph">{{ place.name or '?' }}</div>{% endif %}
+    <div>
+      <div class="slug">Scene {{ loop.index }} — {{ place.name or sc.place_id }} — {{ sc.time_of_day }}</div>
+      <div class="chips" style="margin:.45rem 0">
+        {% for x in sc.characters %}{% set c = chars.get(x.character_id) %}
+          {% if c %}{% set outfit = (c.wardrobe or [])|selectattr('outfit_id', 'equalto', x.outfit_id)|first %}
+          {{ m.chip_char(c, outfit.name if outfit else x.outfit_id) }}{% endif %}
+        {% endfor %}
+      </div>
+      <p class="small muted" style="margin:0">{{ sc.summary }}</p>
+    </div>
+  </div>
+  <div class="scene-body">
+    {% if sc.action %}<p class="action">{{ sc.action }}</p>{% endif %}
+    <div class="dialogue">
+      {% for d in sc.dialogues %}
+      {% set c = chars.get(d.character_id) %}
+      <div class="line {{ 'narrator' if d.character_id == 'NARRATOR' else '' }}">
+        <span class="who">{{ c.name if c else 'Narrator' }}</span> <span class="how">({{ d.emotion }}{% if not d.on_screen %}, off screen{% endif %})</span>
+        <span class="said">{{ d.text }}</span>
+      </div>
+      {% endfor %}
+    </div>
+    {% if sc.ends_with %}<p class="tiny muted" style="text-align:right">Ends with: {{ sc.ends_with }}</p>{% endif %}
+  </div>
+  <details class="edit"><summary>✎ Edit this scene</summary><div class="inner">
+    <form method="post" action="/episodes/{{ ep.episode_id }}/scenes/{{ i }}">
+      <div class="f3"><div><label>Place</label><select name="place_id">{% for pid, p in places.items() %}<option value="{{ pid }}" {% if pid == sc.place_id %}selected{% endif %}>{{ p.name }}</option>{% endfor %}</select></div>
+        <div><label>Time of day</label><input name="time_of_day" value="{{ sc.time_of_day }}"></div>
+        <div><label>Mood</label><input name="mood" value="{{ sc.mood }}"></div></div>
+      <label>Who is here, and what they wear</label>
+      {% set present = sc.characters|map(attribute='character_id')|list %}
+      {% for cid, c in chars.items() %}{% set k = loop.index0 %}
+      {% set cur = (sc.characters|selectattr('character_id', 'equalto', cid)|first) %}
+      <div class="row" style="margin:.25rem 0">
+        <input type="hidden" name="c{{ k }}-id" value="{{ cid }}">
+        <label class="inline" style="min-width:12rem"><input type="checkbox" name="c{{ k }}-keep" value="1" {% if cid in present %}checked{% endif %}> {{ c.name }}</label>
+        <select name="c{{ k }}-outfit" style="max-width:22rem">{% for o in c.wardrobe or [] %}<option value="{{ o.outfit_id }}" {% if cur and cur.outfit_id == o.outfit_id %}selected{% endif %}>{{ o.name }}</option>{% endfor %}</select>
+      </div>
+      {% if loop.last %}<input type="hidden" name="n_chars" value="{{ k }}">{% endif %}
+      {% endfor %}
+      <label>What happens (summary)</label><textarea name="summary">{{ sc.summary }}</textarea>
+      <label>Action (what we see)</label><textarea name="scene_action">{{ sc.action }}</textarea>
+      <label>Dialogue</label>
+      {% for d in sc.dialogues %}{% set k = loop.index0 %}
+      <div class="lrow">{{ m.tick('l', k) }}
+        <select name="l-{{ k }}-character_id"><option value="NARRATOR">Narrator</option>{% for cid, c in chars.items() %}<option value="{{ cid }}" {% if cid == d.character_id %}selected{% endif %}>{{ c.name }}</option>{% endfor %}</select>
+        <input name="l-{{ k }}-text" value="{{ d.text }}"><input name="l-{{ k }}-emotion" value="{{ d.emotion }}" placeholder="emotion">
+        <select name="l-{{ k }}-on_screen"><option value="1" {% if d.on_screen %}selected{% endif %}>on screen</option><option value="0" {% if not d.on_screen %}selected{% endif %}>off screen</option></select>
+      </div>
+      {% endfor %}
+      {% set k = sc.dialogues|length %}
+      <div class="lrow">{{ m.newrow('l', k) }}<span></span>
+        <select name="l-{{ k }}-character_id"><option value="NARRATOR">Narrator</option>{% for cid, c in chars.items() %}<option value="{{ cid }}">{{ c.name }}</option>{% endfor %}</select>
+        <input name="l-{{ k }}-text" placeholder="＋ add a line"><input name="l-{{ k }}-emotion" placeholder="emotion">
+        <select name="l-{{ k }}-on_screen"><option value="1">on screen</option><option value="0">off screen</option></select>
+      </div>
+      <div class="f2"><div><label>Ends with</label><input name="ends_with" value="{{ sc.ends_with }}"></div><div><label>Music</label><input name="music" value="{{ sc.music }}"></div></div>
+      <div class="actions" style="margin-top:.8rem">
+        <button class="primary" name="action" value="save">Save scene</button>
+        <button name="action" value="up" {% if loop.first %}disabled{% endif %}>↑</button>
+        <button name="action" value="down" {% if loop.last %}disabled{% endif %}>↓</button>
+        <button class="ghost" name="action" value="delete" onclick="return confirm('Delete this scene?')">Delete</button>
+        <input name="note" placeholder="Ask the AI to rewrite this scene…" style="max-width:20rem"><button name="action" value="rewrite">↻ Rewrite</button>
+      </div>
+    </form>
+  </div></details>
+</div>
+{% endfor %}
+
+{% if not approved %}
+<form method="post" action="/episodes/{{ ep.episode_id }}/script" class="bar"><div class="actions">
+  {% if cont.passed %}<button class="ok" name="action" value="approve">✓ Approve script → render the episode</button>
+  {% else %}<button class="ok" name="action" value="approve_force" onclick="return confirm('The continuity check found errors. Approve anyway?')">✓ Approve anyway → render</button>{% endif %}
+  <input name="note" placeholder="Ask the AI to rewrite the whole script…" style="max-width:24rem"><button name="action" value="write">↻ Rewrite all</button>
+</div></form>
+{% else %}
+<p class="small muted">The script is approved. Editing a scene sends it back for approval; rendering then redoes only what changed.</p>
+{% endif %}
+{% endif %}
+
+{% if render %}
+{% set pk = render.packet %}
+<h2 id="render">Render</h2>
+<ol class="pipeline">{% for st in render.stages %}<li class="{{ st.status }}{% if st.gate %} gate{% endif %}" title="{{ st.error or '' }}">{{ st.stage }}{% if st.gate %} · {{ 'approved' if st.approved else 'review' }}{% endif %}</li>{% endfor %}</ol>
+{% set failed = render.stages|selectattr('status', 'equalto', 'failed')|list %}
+{% for st in failed %}<div class="flash bad"><strong>{{ st.stage }} failed:</strong> {{ st.error }}</div>{% endfor %}
+
+{% if pk.gate %}
+<div class="panel" style="border-color:#cdb8ef">
+  <h3>Review: {{ pk.guide.title }}</h3><p>{{ pk.guide.intro }}</p>
+  <ul>{% for q in pk.guide.checklist %}<li class="small">{{ q }}</li>{% endfor %}</ul>
+  {% if pk.gate == 'video' and pk.video is present %}<video class="episode" controls preload="metadata" src="{{ pk.video|media }}"></video>
+    {% if pk.report and pk.report.problems %}<ul class="findings">{% for p in pk.report.problems %}<li class="warning">⚠ {{ p }}</li>{% endfor %}</ul>{% endif %}{% endif %}
+  <form method="post" action="/episodes/{{ ep.episode_id }}/render" class="ask">
+    <input name="comment" placeholder="comment (optional)"><button class="ok" name="action" value="approve">✓ Approve {{ pk.gate }}</button>
+  </form>
+  <p class="tiny muted">{{ pk.guide.approve_effect }}</p>
+</div>
+{% endif %}
+
+{% if pk.shots %}
+<h3 style="margin-top:1.2rem">Shots <span class="small muted">({{ pk.shots|selectattr('shot.mode', 'equalto', 'video')|list|length }} animated, the rest stills with a slow camera move)</span></h3>
+<div class="shots">
+  {% for x in pk.shots %}{% set sh = x.shot %}
+  <div class="shot">
+    {% if x.clip is present %}<video src="{{ x.clip|media }}" muted loop playsinline onmouseover="this.play()" onmouseout="this.pause()"></video>
+    {% elif x.image is present %}<img src="{{ x.image|media }}" alt="" loading="lazy">{% else %}<div class="ph" style="aspect-ratio:16/9;background:#e9e5dc"></div>{% endif %}
+    <div class="meta"><strong>{{ sh.shot_id|replace('SCENE_00', 'S')|replace('_SHOT_', ' · ') }}</strong> {{ sh.shot_type }}
+      {% if sh.mode == 'video' %}<span class="pill run">video</span>{% endif %}
+      {% if sh.character_id and chars.get(sh.character_id) %} · {{ chars[sh.character_id].name }}{% endif %}
+      <div class="muted">{{ sh.visual_description }}</div>
+      {% for ln in sh.lines %}<div class="tiny">“{{ ln.text }}”</div>{% endfor %}</div>
+    {% if not ep.status == 'published' %}
+    <form method="post" action="/episodes/{{ ep.episode_id }}/render">
+      <input type="hidden" name="target" value="{{ sh.shot_id }}"><input name="note" placeholder="what to change">
+      <select name="stage" style="width:auto"><option value="keyframes">picture</option>{% if sh.mode == 'video' %}<option value="clips">motion</option>{% endif %}</select>
+      <button class="small" name="action" value="revise">↻</button>
+    </form>{% endif %}
+  </div>
+  {% endfor %}
+</div>
+{% endif %}
+{% if approved and ep.status != 'published' %}
+<form method="post" action="/episodes/{{ ep.episode_id }}/render" style="margin-top:1rem"><button name="action" value="run">▶ Continue rendering</button></form>
+{% endif %}
+{% endif %}
+{% endblock %}

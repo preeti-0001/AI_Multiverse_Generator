@@ -15,29 +15,36 @@ import pytest
 from mvgen.app import build
 from mvgen.comfyui.client import ComfyError
 from mvgen.config import load_settings
-from mvgen.kb import seed as kb_seed
+from mvgen.embed import Embedder
 from mvgen.store import Store
-from mvgen.story.models import (
-    CharacterDesign,
-    DialogueLine,
-    KeyLocation,
-    Outfit,
-    Plan,
-    PlanCharacter,
+from mvgen.story.models import DialogueLine, ShotDraft, ShotDraftList, SoftNotes, StoryEvent
+from mvgen.studio.models import (
+    Appearance,
+    Calendar,
+    CastPick,
+    CastProposal,
+    CharacterSheet,
+    EpisodeOutline,
+    EpisodeRecap,
+    EpisodeSummary,
+    Faction,
+    OutfitDraft,
     Planet,
-    Scene,
-    SceneList,
+    PlaceDraft,
+    PlacePick,
+    Region,
+    RelicPick,
     SceneOutline,
-    ShotDraft,
-    ShotDraftList,
-    SoftNotes,
+    SceneWriting,
+    SettingProposal,
+    SolarSystem,
     Species,
     Star,
-    StarSystem,
-    StoryEvent,
-    StoryEvents,
-    WorldChoice,
-    WorldDesign,
+    StoryOutline,
+    SuggestedEpisode,
+    WorldCore,
+    WorldCosmos,
+    WorldGeography,
 )
 
 REPO = Path(__file__).resolve().parents[1]
@@ -46,8 +53,10 @@ REPO = Path(__file__).resolve().parents[1]
 @pytest.fixture
 def project(tmp_path: Path, monkeypatch) -> Path:
     monkeypatch.delenv("MVGEN_ROOT", raising=False)
-    for env in ("OLLAMA_BASE_URL", "OLLAMA_MODEL", "OLLAMA_CONTEXT", "COMFYUI_BASE_URL", "MONGODB_DATABASE"):
+    for env in ("OLLAMA_BASE_URL", "OLLAMA_MODEL", "OLLAMA_CONTEXT", "COMFYUI_BASE_URL", "MONGODB_DATABASE",
+                "MVGEN_NPU", "EMBED_MODEL"):
         monkeypatch.delenv(env, raising=False)
+    monkeypatch.setenv("MVGEN_NPU", "false")
     # every test gets its own in-memory MongoDB
     monkeypatch.setenv("MONGODB_URI", f"mongomock://{uuid.uuid4().hex}")
     shutil.copytree(REPO / "config", tmp_path / "config")
@@ -65,123 +74,137 @@ def settings(project):
 def store(settings) -> Store:
     st = Store.connect(settings.mongo)
     st.ensure_indexes()
-    kb_seed.seed(st)
     return st
 
 
-def world_design(name="Lumen", forbidden=("electricity",)) -> WorldDesign:
-    return WorldDesign(
-        name=name, description="A rain-soaked city of lantern canals.", era="Lantern Age", current_year=412,
-        calendar="Years after the Founding", technology="Clockwork and oil lamps", magic="Light can hold memories",
-        rules=["Memories fade if spoken aloud"], forbidden_terms=list(forbidden),
-        key_locations=[KeyLocation(name="Canal Market", description="Floating stalls"),
-                       KeyLocation(name="Old Lighthouse", description="Holds the city's memories")],
-        visual_style="Photorealistic live-action film, soft rim light, teal and amber colour grade, gentle film grain",
-        allowed_genres=["GENRE_001", "GENRE_XXX"],
-        star_system=StarSystem(name="Halo", stars=[Star(name="Ember", description="A small orange star")],
-                               planets=[Planet(name=name, description="Ocean world", is_home_world=True, moons=["Pip"]),
-                                        Planet(name="Grey", description="Dead rock", is_home_world=False, moons=[])],
-                               description="One star, two planets"),
-        main_species=Species(name="Humans", status="dominant", description="People", appearance="ordinary people",
-                             culture="Canal guilds"),
-        other_species=[Species(name="Lamp Wisps", status="rumoured", description="Spirits in lamps",
-                               appearance="small glowing wisps", culture="none known")],
-    )
+def _between(text: str, start: str, end: str) -> str:
+    if start not in text:
+        return ""
+    part = text.split(start, 1)[1]
+    return part.split(end, 1)[0] if end in part else part
 
 
 class FakeLLM:
     """Stands in for OllamaClient. Replies are built from what the prompt contains."""
 
-    def __init__(self, world_name="Lumen", new_chars=("Mira Vale", "Kito"), speaker=None, action="Mira waits in the rain.",
-                 events=None, reuse_world=True):
+    def __init__(self, new_chars=("Mira Vale", "Kito"), events=None, speaker_override=None):
         self.calls: list[str] = []
-        self.prompts: list[tuple[str, str]] = []  # (model or "chat", last message) for every call
+        self.prompts: list[tuple[str, str]] = []
         self.unloaded = 0
-        self.world_name = world_name
+        self.cache_salt = ""
+        self.cache_hits = 0
         self.new_chars = list(new_chars)
-        self.speaker = speaker
-        self.action = action
         self.events = events or []
-        self.reuse_world = reuse_world
+        self.speaker_override = speaker_override
 
     def unload(self):
         self.unloaded += 1
 
     def ping(self):
-        return ["qwen3:4b-instruct-2507"]
+        return ["qwen3:4b"]
 
     def chat(self, messages, **kw):
         self.calls.append("chat")
-        self.prompts.append(("chat", messages[-1]["content"]))
-        return "Some prose for the scene."
+        return "prose"
 
     def structured(self, model, messages, *, validate=None, temperature=None):
+        text = messages[-1]["content"]
         self.calls.append(model.__name__)
-        self.prompts.append((model.__name__, messages[-1]["content"]))
-        obj = self._make(model, messages[-1]["content"])
+        self.prompts.append((model.__name__, text))
+        obj = self._make(model, text)
         if validate:
             problems = validate(obj)
             assert not problems, problems
         return obj
 
-    @staticmethod
-    def _cast_ids(text):
-        return list(dict.fromkeys(re.findall(r"- (CHAR_\d+) ", text)))
-
     def _make(self, model, text):
-        if model is WorldChoice:
-            m = re.search(r"- (WORLD_\d+) (\S+)", text)
-            if m and self.reuse_world:
-                return WorldChoice(world_id=m.group(1), world_name=m.group(2), concept="")
-            return WorldChoice(world_id="", world_name=self.world_name, concept="Lantern canals")
-        if model is WorldDesign:
-            name = re.search(r'Design the world "(.+?)"', text)
-            d = world_design(name.group(1) if name else self.world_name)
-            if "Reviewer notes:" in text and "Previous version" in text:
-                d.era = "Revised Era"
-            return d
-        if model is Plan:
-            existing = re.findall(r"- (CHAR_\d+) (.+?) \[", text.split("Characters from other worlds")[0])
-            chars = [PlanCharacter(character_id=cid, name=name, role="protagonist", description="", alternate_of="")
-                     for cid, name in existing[:1]]
-            for name in self.new_chars:
-                if len(chars) < 2 and name not in [c.name for c in chars]:
-                    chars.append(PlanCharacter(character_id="", name=name, role="supporting",
-                                               description=f"{name}, a courier", alternate_of=""))
-            return Plan(title="The Wrong Delivery", logline="A courier delivers to a dead man.",
-                        main_conflict="Truth vs safety", setting="Lumen at night", characters=chars,
-                        beginning="A package arrives.", turning_points=["The address is a grave."],
-                        climax="Mira opens it.", ending="A map to another world.", connections=[])
-        if model is CharacterDesign:
-            name = re.search(r"Design the character \"(.+?)\"", text)
-            revised = "Previous version" in text
-            return CharacterDesign(
-                name=name.group(1).strip() if name else "Someone", role="supporting", species="Humans",
-                birth_year=370 if revised else 390,
+        if model is WorldCore:
+            return WorldCore(
+                name_options=["Lumen", "Aster", "Veil"], summary="A rain-soaked land of lantern canals.",
+                rules=["Memories fade if spoken aloud", "Nobody crosses the Grey Sea", "Lanterns never go out",
+                       "Guilds rule trade"],
+                calendar=Calendar(name="Years after the Founding", current_year=412, description="Two rainy seasons"),
+                main_species=Species(name="Humans", description="People", appearance="ordinary people",
+                                     culture="Canal guilds"), other_species=[])
+        if model is WorldCosmos:
+            return WorldCosmos(
+                solar_system=SolarSystem(name="Halo", stars=[Star(name="Ember", description="small orange star")],
+                                         description="One star"),
+                planets=[Planet(name="Lumen", description="ocean world", is_home_world=True, moons=["Pip"]),
+                         Planet(name="Grey", description="dead rock", is_home_world=False, moons=[])])
+        if model is WorldGeography:
+            regions = [Region(name=n, kind="kingdom", terrain=t, description=f"{n} land", ruler="", x=x, y=y)
+                       for n, t, x, y in (("Northmarch", "mountains", 30, 20), ("Canal Reach", "coast", 60, 45),
+                                          ("Greenhold", "forest", 25, 70), ("Dunewatch", "desert", 80, 75))]
+            places = [PlaceDraft(name=n, kind=k, region=r, description=f"{n} is busy", visual=f"{n} at dusk",
+                                 x=x, y=y)
+                      for n, k, r, x, y in (("Canal Market", "city", "Canal Reach", 62, 47),
+                                            ("Old Lighthouse", "ruin", "Canal Reach", 66, 40),
+                                            ("Frost Keep", "castle", "Northmarch", 31, 22),
+                                            ("Moss Temple", "temple", "Greenhold", 27, 72))]
+            return WorldGeography(regions=regions, factions=[Faction(name="Lamp Guild", description="keepers",
+                                                                     goal="keep the lights", region="Canal Reach")],
+                                  places=places)
+        if model is StoryOutline:
+            n = int(re.search(r"exactly (\d+) episodes", text).group(1))
+            return StoryOutline(title="The Wrong Delivery", logline="A courier delivers to a dead man.",
+                                synopsis="Mira finds a package.", tone="tense, hopeful", beginning="A package.",
+                                middle="A grave.", ending="A map.",
+                                episodes=[EpisodeSummary(title=f"Part {i}", summary=f"Things happen {i}.")
+                                          for i in range(1, n + 1)])
+        if model is CastProposal:
+            listing = _between(text, "with their exact ID):", "Rules:")
+            existing = re.findall(r"- (CHAR_\d+) (.+?):", listing)
+            members = [CastPick(character_id=cid, name=name.split(" (")[0], role="protagonist", description="",
+                                why="known") for cid, name in existing[:1]]
+            names = {m.name for m in members}
+            for n in self.new_chars:
+                if n not in names and len(members) < 3:
+                    members.append(CastPick(character_id="", name=n, role="supporting", description=f"{n}, a courier",
+                                            why="needed"))
+            return CastProposal(members=members)
+        if model is CharacterSheet:
+            name = re.search(r'Design the character "(.+?)"', text).group(1)
+            return CharacterSheet(
+                name=name, role="supporting", species="Humans", gender="female", age=24,
                 appearance="oval face, dark brown almond eyes, short straight black hair, freckles across the nose, "
-                           "light olive skin, slim build", clothing="yellow raincoat",
-                outfits=[Outfit(name=f"Outfit {i}", description=f"outfit number {i}") for i in range(1, 6)],
-                personality="curious", voice="young woman, quick, bright", relationships=[], history="Grew up on the canals",
-                timeline_position="Just started as a courier",
-            )
-        if model is SceneList:
-            ids = self._cast_ids(text)
-            return SceneList(scenes=[SceneOutline(scene_id=f"SCENE_{i:03d}", title=f"Scene {i}", beat=beat,
-                                                  location="Canal Market", time_of_day="Night", character_ids=ids,
-                                                  summary="Something happens.", ends_with="Mira holds the package.")
-                                     for i, beat in ((1, "beginning"), (2, "ending"))])
-        if model is Scene:
-            scene_id = re.search(r"scene (SCENE_\d+)", text).group(1)
-            ids = self._cast_ids(text)
-            speaker = self.speaker or ids[0]
-            return Scene(scene_id=scene_id, location="Canal Market", time_of_day="Night", character_ids=ids,
-                         action=self.action,
-                         dialogues=[DialogueLine(character_id=speaker, text="(whispers) Hello? Is anyone here?",
-                                                 emotion="nervous", on_screen=True),
-                                    DialogueLine(character_id="NARRATOR", text="Nobody answered.", emotion="calm",
-                                                 on_screen=False)],
-                         environment="Rainy canal", props=["Package"], camera_notes="Wide shot", mood="Melancholic",
-                         sound="Rain", music="slow piano and soft strings")
+                           "light olive skin, slim build",
+                personality="curious", voice="young woman, quick, bright", history="Grew up on the canals",
+                outfits=[OutfitDraft(name="raincoat", description="yellow raincoat and boots"),
+                         OutfitDraft(name="guild uniform", description="dark blue guild uniform")])
+        if model is SettingProposal:
+            listing = _between(text, "whenever they fit):", "Existing artifacts")
+            existing = re.findall(r"- (PLACE_\d+) (.+?) \(", listing)
+            region = re.search(r"Regions: (.+?) \(", text).group(1)
+            places = [PlacePick(place_id=pid, name=n, kind="", region="", description="", visual="", why="fits")
+                      for pid, n in existing[:2]]
+            places.append(PlacePick(place_id="", name="Ferry Dock", kind="harbour", region=region,
+                                    description="Where ferries leave", visual="wooden piers in fog", why="new"))
+            return SettingProposal(places=places, relics=[RelicPick(relic_id="", name="Sealed Package",
+                                                                    description="a parcel for a dead man",
+                                                                    visual="brown paper, wax seal", owner="")])
+        if model is EpisodeOutline:
+            lo = int(re.search(r"Between (\d+) and (\d+) scenes", text).group(1))
+            places = re.findall(r"- (PLACE_\d+) ", _between(text, "Places this story uses:", "Important objects"))
+            cast = re.findall(r"- (CHAR_\d+) ", _between(text, "Cast (with their outfits):", "Places this story"))
+            scenes = []
+            for i in range(lo):
+                chars = [Appearance(character_id=c, outfit_id="O1", new_outfit_name="", new_outfit_description="")
+                         for c in cast[:2]]
+                if i == lo - 1:  # the last scene needs a disguise
+                    chars[0] = Appearance(character_id=cast[0], outfit_id="", new_outfit_name="disguise",
+                                          new_outfit_description="a hooded grey cloak")
+                scenes.append(SceneOutline(place_id=places[i % len(places)], time_of_day="night", characters=chars,
+                                           summary=f"Scene {i + 1} happens.", ends_with="They hold the package."))
+            return EpisodeOutline(title="The Package", summary="Mira gets a package.", scenes=scenes)
+        if model is SceneWriting:
+            present = re.findall(r"- (CHAR_\d+) ", _between(text, "Who is in the scene:", "What happens"))
+            speaker = self.speaker_override or present[0]
+            return SceneWriting(action="Rain falls on the canal.", mood="tense", camera_notes="wide", music="slow piano",
+                                dialogues=[DialogueLine(character_id=speaker, text="Is anyone here?", emotion="nervous",
+                                                        on_screen=True),
+                                           DialogueLine(character_id="NARRATOR", text="Nobody answered.", emotion="calm",
+                                                        on_screen=False)])
         if model is SoftNotes:
             return SoftNotes(notes=[])
         if model is ShotDraftList:
@@ -190,14 +213,34 @@ class FakeLLM:
             char = chars.group(1).split(",")[0].strip() if chars else ""
             return ShotDraftList(shots=[
                 ShotDraft(shot_type="establishing", character_id="", camera_move="slow push in",
-                          visual_description="A rainy canal", motion="rain falls", line_indexes=[], duration_seconds=2.0),
+                          visual_description="A rainy canal", motion="rain falls", line_indexes=[], duration_seconds=2.0,
+                          key_moment=False),
                 ShotDraft(shot_type="medium", character_id=char if char.startswith("CHAR_") else "", camera_move="static",
                           visual_description="Mira waits", motion="she turns her head", line_indexes=list(range(n)),
-                          duration_seconds=2.0),
+                          duration_seconds=2.0, key_moment=True),
             ])
-        if model is StoryEvents:
-            return StoryEvents(events=[StoryEvent(**e) for e in self.events])
+        if model is EpisodeRecap:
+            return EpisodeRecap(recap="Mira took the package to the lighthouse.",
+                                events=[StoryEvent(**e) for e in self.events])
+        if model is SuggestedEpisode:
+            return SuggestedEpisode(title="The Return", summary="Mira goes back.")
         raise AssertionError(f"unexpected model {model}")
+
+
+class FakeEmbedder(Embedder):
+    """Deterministic bag-of-words vectors: similar words, similar vectors. No Ollama needed."""
+
+    def __init__(self, settings, store, down: bool = False):
+        super().__init__(settings, store)
+        self._down = down
+
+    def vector(self, text, query=False):
+        if not self.available:
+            return None
+        v = [0.0] * 64
+        for word in re.findall(r"[a-z]+", text.lower()):
+            v[zlib.crc32(word.encode()) % 64] += 1.0
+        return v
 
 
 def tiny_png(width: int = 64, height: int = 36, rgb=(40, 90, 160)) -> bytes:
@@ -281,10 +324,40 @@ class FakeComfy:
 
 
 @pytest.fixture
-def make_app(project, store):
-    def _make(llm=None, comfy=None):
-        a = build(project, llm=llm or FakeLLM(), comfy=comfy or FakeComfy(), store=store)
+def make_app(project, store, settings):
+    def _make(llm=None, comfy=None, embedder=None):
+        a = build(project, llm=llm or FakeLLM(), comfy=comfy or FakeComfy(), store=store,
+                  embedder=embedder or FakeEmbedder(settings, store))
         a.settings.export.width, a.settings.export.height, a.settings.export.preset = 320, 180, "ultrafast"
         return a
 
     return _make
+
+
+# ---- flow helpers ----------------------------------------------------------------------------
+
+BASICS = {"art_style": "photoreal", "magic": "none", "tech": "1800s", "idea": "lantern canals"}
+
+
+def ready_world(a, basics=None) -> str:
+    """A saved world with its suggested regions and places."""
+    from mvgen.studio import worlds
+
+    wid = worlds.create_draft(a, dict(basics or BASICS))
+    worlds.suggest(a, wid)
+    w = a.store.world(wid)
+    worlds.save(a, wid, {"places": w["draft_places"]}, finalize=True)
+    return wid
+
+
+def story_at_episodes(a, world_id: str, idea="A courier and a package", episodes=2) -> str:
+    from mvgen.studio import stories
+
+    sid = stories.create(a, world_id, idea, episodes, 3)
+    stories.write_outline(a, sid)
+    stories.approve(a, sid, "outline")
+    stories.propose_cast(a, sid)
+    stories.approve(a, sid, "cast")
+    stories.propose_setting(a, sid)
+    stories.approve(a, sid, "setting")
+    return sid

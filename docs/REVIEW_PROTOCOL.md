@@ -1,104 +1,90 @@
 # Review protocol
 
-Every story stops at up to five review gates. At each gate a person checks what was made,
-using the checklist below, and chooses one of four responses. Both the web interface
-(`mvgen web`) and the CLI (`mvgen story review`, or `mvgen story new --guided`) show the
-same material and the same checklist.
+Work is approved in this order:
 
-## The four responses
+**story outline → cast → places & artifacts → episode script → images → final video**
 
-| Response | What it does | When to use it |
-|---|---|---|
-| **Approve** | Opens the gate. The next run continues. | Everything on the checklist is fine. |
-| **Revise** (a note) | Saves an instruction for one stage, optionally for one item. The next run redoes that stage from its current version plus the note, keeps everything the note does not mention, and redoes only what depends on it. | Something specific should change: "make Kito older", "end SCENE_002 on a quiet moment", "rain on the window in SCENE_001_SHOT_02". |
-| **Edit** | Replaces a file (plan, outline, script, storyboard) or a draft world/character directly. Checked against its schema; the old version is kept. | You know exactly what the text should say. |
-| **Reject** | Throws away a stage and everything after it; the next run writes them fresh, with new wording. | The direction is wrong, not the details. |
+The first three happen once per story. The last three happen for each episode. Each step is a page in the
+web studio with an **Approve** button. **Quick mode** (on the story page) approves everything by itself and
+renders episode 1. You can still open any step afterwards and change it.
 
-Notes are **standing instructions**: they stay attached to their stage. If something upstream
-changes later, the re-run still follows them. `mvgen story notes STORY_0001` lists them.
+Earlier steps cost only LLM time. Images cost GPU minutes, and video costs the most. So it pays to get faces
+right at the cast step and the story right at the script step.
 
-How to write a good note: one change per note, as an instruction, naming what to keep if it
-matters. "Make Mira ten years older; keep her red coat" beats "Mira looks wrong".
+## Story outline
 
-## The gates
+Your idea, expanded by the AI into a logline, tone, themes and N episode summaries.
 
-### 1. World (only when the story created a new world)
+- Does it say what you meant? Edit the text directly, or leave a note and write it again.
+- Is each episode summary one clear event that leads to the next?
+- Is the number of episodes right? You can add more later.
 
-Reusing a canon world needs no review: it is shared with other stories and never edited here.
+## Cast
 
-- Is it believable as a real place: society, technology and history fit together?
-- In realistic mode: no unexplained magic or impossible technology?
-- Are the 2-6 key locations specific enough to film?
-- Is `visual_style` one clear look (photoreal live-action in realistic mode)?
-- Are the rules and forbidden terms right? Is the year and calendar right?
-- Is it clearly different from the worlds that already exist?
+Proposed characters: existing ones from this world (ranked by how well they fit), new ones, and characters
+**linked** from another world (*transmigrated*: same look, new world; *reincarnated*: new body, same soul).
 
-Notes go to `world`. The draft keeps its ID and folder.
+- Do you want to reuse anyone the AI did not pick? Add them from the world's characters.
+- For new characters: is the appearance specific (face, eyes, hair, skin, build, one distinctive mark)?
+  The appearance text decides the face in every picture.
+- Are the characters easy to tell apart? Do their voices sound different?
+- Does each one start with an outfit that fits the world's tech level?
 
-### 2. Characters (only when the story created new characters)
+Dead characters are never proposed.
 
-The appearance text decides a character's face in every picture, so this is the cheapest
-place to get faces right.
+## Places & artifacts
 
-- Is each appearance specific: face shape, eyes, hair, skin, build and one distinctive mark?
-- Do names, species and age (birth year) fit the world and their role?
-- Does each personality fit what the plan asks them to do?
-- Would the voice description let you hear one clear voice?
-- Are the characters easy to tell apart?
+The places and objects the story uses. Existing places are reused where possible, because each one already
+has a picture.
 
-Notes go to `cast`, with the character's ID as the target. Only that character is redesigned.
-To change who is in the story, revise the `plan`.
+- Is every place the story needs here? Are new places in the right region of the map?
+- Are the artifacts (relics, weapons, letters, devices) the ones the plot turns on?
 
-### 3. Story and script
+Approving creates the characters, places and episodes, and starts drawing their reference images.
 
-The script (`script.md`), the continuity report, the storyboard and the story bible.
-Nothing has been drawn yet, so changes cost only LLM time.
+## Episode script
 
-- Does the plot follow the story bible's beats, in order, with a clear conflict and ending?
-- Does every scene follow from the one before (cause and effect, no coincidences)?
-- Does each character act and speak like themselves, with the same name throughout?
-- Is the dialogue natural and short, and does every line belong to the right speaker?
-- Are there continuity errors or warnings to fix?
-- Storyboard: one character per shot, slow and simple motion, every line in a shot?
+First the outline: each scene's place, characters, their outfits, and what happens. Then the full scenes.
+Nothing has been drawn yet.
 
-Notes go to `screenplay` (target a scene, e.g. `SCENE_002`, or the whole script),
-`scene_list`, `plan`, `premise` or `shot_plan` (target a scene). Approving with continuity
-errors needs `--force` (CLI) or the "approve despite errors" box (web).
+- Does each scene follow from the one before?
+- Does each character act and speak like themselves?
+- Is each outfit right? A new outfit costs one reference image; reusing one is free.
+- The **continuity** box lists problems found in code: unknown places or characters, dead characters,
+  outfits a character does not own, outfit changes within a scene, speakers who are not in the scene,
+  scenes that are too long or empty, and supernatural words in a world without magic. It can also show
+  softer notes from the AI. Errors block approval; **Approve anyway** overrides them.
 
-### 4. World and character images
+Edit any scene inline, move scenes, or rewrite one scene with a note.
 
-**Approving this gate locks every character's look.** From then on the face portrait and the
-front view are the identity references for every keyframe, and the character's appearance
-and images cannot change (`mvgen kb unlock CHAR_0001` undoes this; new images will show a
-different face).
+## Images
 
-- Is each character the same person in every view (front, face, side, outfits)?
-- Does each face match the appearance text?
-- Any deformed hands, eyes or faces, or text and watermarks?
-- Do all images share the world's one style?
-- Do the world views and species images match the world design?
+Every shot as a still, before any video is made. Redrawing a still is cheap; a clip is not.
 
-Notes go to `character_design` (target `CHAR_0001` for all of their images, or
-`CHAR_0001/side` for one) or `world_design` (target `WORLD_0001`, or one view). The images the
-note is about are deleted and drawn again with the note added to the prompt. Redrawing the
-front view or face portrait redraws every view that follows from it.
+- Is every character the same person in every shot, wearing the right outfit for the scene?
+- Does each place look the same in every shot set there?
+- Any deformed hands, eyes or faces, text or watermarks?
+- Does each picture show what the script says happens?
 
-### 5. Episode
+Approving **locks every character's face**. Then the key shots (about a quarter) are animated, music is
+made and the episode is put together.
 
-Approving publishes the story: its new world, characters and events become canon.
+## Final video
 
-- Is every character the same person in every shot?
-- Does each spoken line have the right voice and speaker?
-- Are subtitles readable and in time with the voices?
-- Is the motion natural (no morphing, flicker or melting faces)?
-- Is the music under the dialogue, never over it? Is the pacing right?
+- Is every character the same person in every shot? Is the motion natural (no melting faces)?
+- Does each line have the right voice, and are the subtitles in time?
+- Is the music under the dialogue? Is the pacing right?
 
-Notes go to `keyframes` or `clips` (target a shot, e.g. `SCENE_001_SHOT_02`), `music`
-(target a scene), `shot_plan` or `screenplay`. Only the items the note touches are made again:
-a new keyframe also re-animates that one clip; every other picture, clip, line and music cue
-is reused.
+Approving publishes the episode. Its recap and events (deaths, travel) go into the world's memory, and later
+episodes remember them.
 
-## Turning gates off
+## Responses at the images and video reviews
 
-`approvals:` in `config/settings.yaml` turns each gate on or off. A gate that is off passes
-on its own.
+| Response | What it does |
+|---|---|
+| **Approve** | Continues the render. |
+| **Revise** (a note) | Redoes one stage (storyboard, keyframes, clips or music), optionally for one shot, from its current version plus your note. Only what depends on it is redone. |
+| **Reject** | Throws away a stage and everything after it, and makes them fresh. |
+
+Write one change per note, as an instruction, naming what to keep: "make the hall darker; keep the banners"
+beats "the hall looks wrong".

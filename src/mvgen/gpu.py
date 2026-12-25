@@ -1,4 +1,7 @@
-"""One owner for the 8 GB GPU: Ollama and ComfyUI never hold models at the same time."""
+"""One owner for the 8 GB GPU: Ollama and ComfyUI never hold models at the same time.
+
+When the LLM runs on the NPU (llm.uses_gpu is False) there is nothing to swap: ComfyUI keeps the GPU.
+"""
 from __future__ import annotations
 
 import logging
@@ -19,7 +22,7 @@ class GpuGuard:
         self.owner: str | None = None
 
     def for_llm(self) -> None:
-        if self.owner == "llm":
+        if self.owner == "llm" or not getattr(self.llm, "uses_gpu", True):
             return
         if self.settings.gpu.free_comfyui_before_llm:
             url = self.settings.comfyui.base_url.rstrip("/") + "/free"
@@ -31,6 +34,9 @@ class GpuGuard:
 
     def for_comfyui(self) -> None:
         if self.owner == "comfyui":
+            return
+        if not getattr(self.llm, "uses_gpu", True):
+            self.owner = "comfyui"
             return
         if self.settings.gpu.unload_llm_before_comfyui:
             self.llm.unload()

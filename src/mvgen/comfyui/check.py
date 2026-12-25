@@ -35,7 +35,7 @@ def required_workflows(settings: Settings) -> dict[str, list[tuple[str, str, str
         if settings.faceid_active:
             wf["image_styled_face"] = [ckpt]
     if settings.video.enabled:
-        wf[settings.video.workflow] = [("UNETLoader", "unet_name", settings.video.unet),
+        wf[settings.video.workflow] = [("UNETLoader", "unet_name", settings.video.run_unet),
                                        ("CLIPLoader", "clip_name", settings.video.text_encoder),
                                        ("VAELoader", "vae_name", settings.video.vae)]
     if settings.audio.tts_enabled:

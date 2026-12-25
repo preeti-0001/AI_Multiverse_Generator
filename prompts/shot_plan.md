@@ -21,6 +21,8 @@ Rules:
 - motion is ONE small, slow, physically plausible movement (e.g. "rain falls, she slowly turns her head").
   Avoid fast action, walking towards the camera, or anything that changes the face.
 - duration_seconds is between $min_seconds and $max_seconds and at least as long as the lines in the shot.
+- key_moment is true only for the one or two most dramatic or visual moments of the scene (they are animated;
+  every other shot is a still image with a slow camera move).
 
 Reviewer notes:
 $revision
