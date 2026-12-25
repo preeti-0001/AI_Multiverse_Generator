@@ -1,5 +1,4 @@
-# Wan 2.2 TI2V 5B image-to-video (ComfyUI core nodes only).
-# Frames are saved as PNGs; the app turns them into a clip with FFmpeg.
+# Wan 2.2 TI2V 5B image-to-video at its native 1280x704, tiled decode for 8 GB. Frames are saved as PNGs.
 # Logical input -> node title and input name in the API-format JSON next to this file.
 inputs:
   unet: {node: Video Model, input: unet_name}
@@ -17,5 +16,7 @@ inputs:
   cfg: {node: Sampler, input: cfg}
   sampler: {node: Sampler, input: sampler_name}
   scheduler: {node: Sampler, input: scheduler}
+  tile_size: {node: Decode, input: tile_size}
+  temporal_size: {node: Decode, input: temporal_size}
   prefix: {node: Save Frames, input: filename_prefix}
 required: [positive, start_image, seed]

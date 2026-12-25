@@ -1,15 +1,34 @@
-# ComfyUI setup for the video stages
+# Setup: MongoDB, ComfyUI, voices, music and FFmpeg
 
-The app sends four workflows to ComfyUI. Here is everything they need on an
-RTX 4060 8 GB / 16 GB RAM Windows machine. When you're done, `mvgen doctor` checks
-every node and model file and lists anything missing.
+Everything the pipeline needs on an RTX 4060 8 GB / 16 GB RAM Windows machine.
+When you're done, `mvgen doctor` checks MongoDB, Ollama, FFmpeg and every ComfyUI
+node and model file, and lists anything missing.
 
 | Workflow | Used for | Needs |
 |---|---|---|
-| `workflows/images/character_reference` | One portrait per character | SDXL checkpoint |
-| `workflows/images/keyframe` | Shots without a character | SDXL checkpoint |
-| `workflows/images/keyframe_ipadapter` | Shots with a character, matched to their portrait | SDXL + ComfyUI_IPAdapter_plus |
-| `workflows/video/image_to_video_wan22_5b` | Animating a keyframe into a ~2 second clip | Wan 2.2 TI2V 5B (core ComfyUI nodes only) |
+| `workflows/images/image_plain` | The world's first view (it becomes the world's style image) | SDXL checkpoint |
+| `workflows/images/image_styled` | Every other world image, in the world's style | SDXL + ComfyUI_IPAdapter_plus |
+| `workflows/images/image_styled_character` | Character design sheets and keyframes with a character | SDXL + ComfyUI_IPAdapter_plus |
+| `workflows/video/image_to_video_wan22_5b` | Animating a keyframe into a ~2 second clip | Wan 2.2 TI2V 5B (core nodes) |
+| `workflows/audio/voice_design` | One designed voice per character and the narrator | ComfyUI-QwenTTS |
+| `workflows/audio/voice_clone` | Every spoken line, in its character's voice | ComfyUI-QwenTTS |
+| `workflows/audio/music_ace_step` | Instrumental background music per scene | ACE-Step 1.5 (core nodes) |
+
+## 0. MongoDB
+
+The knowledge base (worlds, characters, genres, themes, rules, events) and every
+story file (plan.json, screenplay.json, shots.json and the rest) are stored in MongoDB.
+Images, audio and video stay in folders.
+
+1. Install **MongoDB Community Server** for Windows from
+   https://www.mongodb.com/try/download/community (MSI). Keep "Install MongoD as a
+   Service" ticked, so it starts with Windows.
+2. Optional: install **MongoDB Compass** (offered by the same installer) to browse the data.
+3. The app connects to `mongodb://localhost:27017`, database `multiverse`. To change
+   that, set `MONGODB_URI` / `MONGODB_DATABASE` in `.env`.
+4. `mvgen init` creates the indexes and loads the built-in genres, themes, story ideas,
+   planner steps and global rules. There are no worlds or characters until the first
+   story creates them.
 
 ## 1. ComfyUI
 
@@ -31,9 +50,15 @@ Put an SDXL checkpoint in `ComfyUI\models\checkpoints\`. The default name in
 
 Any SDXL checkpoint works, and an illustration- or animation-tuned one will match
 the style better. Set `image.checkpoint` to its file name and check its licence before
-publishing. 
+publishing.
 
-## 3. Character consistency (IP-Adapter, recommended)
+## 3. One art style per world (IP-Adapter, recommended)
+
+Every world gets one art style. The world design writes it as `visual_style`, and the
+world's surface view becomes its style image. Every later picture in that world (other
+views, species, characters, keyframes) uses the style text and the style image through
+IP-Adapter "style transfer". Character pictures also use the character's front image,
+so the face and outfit stay the same.
 
 1. Install the node pack **ComfyUI_IPAdapter_plus** with ComfyUI-Manager, or
    `git clone https://github.com/cubiq/ComfyUI_IPAdapter_plus` into `ComfyUI\custom_nodes\`.
@@ -44,10 +69,16 @@ publishing.
 | `ComfyUI\models\clip_vision\CLIP-ViT-H-14-laion2B-s32B-b79K.safetensors` | https://huggingface.co/h94/IP-Adapter/resolve/main/models/image_encoder/model.safetensors (rename it) |
 | `ComfyUI\models\ipadapter\ip-adapter-plus_sdxl_vit-h.safetensors` | https://huggingface.co/h94/IP-Adapter/resolve/main/sdxl_models/ip-adapter-plus_sdxl_vit-h.safetensors |
 
+Tuning, in `config/settings.yaml` under `image:`:
+- `style_weight` (0.6): raise it if a world's pictures drift in style, lower it if
+  everything looks like the same landscape.
+- `character_weight` (0.7): raise it if a character's face changes between shots.
+- A world can use its own checkpoint: set `checkpoint` on the world in MongoDB
+  (`worlds` collection), for example an anime model for one world and a painterly one for another.
+
 The node pack's author put it in maintenance-only mode in April 2025. It still works
-with current ComfyUI. If it ever breaks, set `image.keyframe_workflow: keyframe`; the
-pipeline then relies on the written character description alone, so faces will vary
-more between shots.
+with current ComfyUI. If it ever breaks, set `image.use_ipadapter: false`; the pipeline
+then relies on the style text alone, so pictures will vary more.
 
 ## 4. Video model (Wan 2.2 TI2V 5B)
 
@@ -61,9 +92,35 @@ From the [ComfyUI Wan 2.2 guide](https://docs.comfy.org/tutorials/video/wan/wan2
 
 Wan 2.2 is Apache 2.0 and allows commercial use.
 
-ComfyUI says the 5B model fits 8 GB with its automatic offloading. Expect each 2-second
-clip at 640×352 to take a few minutes. A smaller fp8 version of the 5B model also exists
-in the community; if you use one, set `video.unet` to its file name.
+The 5B model is trained at 1280×704, so the app now renders keyframes and clips at that
+size: smaller sizes were the main cause of warping and flicker between frames. Decoding
+uses **VAE Decode (Tiled)** (tile 256, temporal 32) so 1280×704 fits in 8 GB. Expect
+several minutes per 2-second clip. Motion prompts ask for small, slow movement and a
+stable camera, and the negative prompt rules out morphing and face changes.
+
+A smaller fp8 version of the 5B model also exists in the community; if you use one,
+set `video.unet` to its file name.
+
+## 4b. Voices (Qwen3-TTS)
+
+1. Install **ComfyUI-QwenTTS** (https://github.com/1038lab/ComfyUI-QwenTTS) with
+   ComfyUI-Manager, then restart ComfyUI.
+2. The Qwen3-TTS models (Apache-2.0) download automatically on first use. The 1.7B
+   model is the default (`audio.tts_model_size`); use `0.6B` if you're short on VRAM.
+
+How it's used: each new character gets a designed reference voice from their `voice`
+description, saved as `assets_library\characters\<ID>\voice_reference.flac`.
+Every line they speak is cloned from it, so a character sounds the same in every story.
+The narrator has one voice too (`audio.narrator_voice`). Subtitle timing comes from
+the real length of each spoken line.
+
+## 4c. Music (ACE-Step 1.5)
+
+Download `ace_step_1.5_turbo_aio.safetensors` into `ComfyUI\models\checkpoints\` from
+https://huggingface.co/Comfy-Org/ace_step_1.5_ComfyUI_files/blob/main/checkpoints/ace_step_1.5_turbo_aio.safetensors
+(see the [ComfyUI ACE-Step 1.5 guide](https://docs.comfy.org/tutorials/audio/ace-step/ace-step-v1-5)).
+ACE-Step 1.5 is MIT-licensed. The app makes one instrumental track per scene, mixed
+under the dialogue at `audio.music_volume` (0.22). Turn it off with `audio.music_enabled: false`.
 
 ## 5. FFmpeg
 
@@ -87,8 +144,9 @@ lists each missing node or file.
   Longer shots, such as dialogue, become stills with a slow pan or zoom.
 - First run: set `video.max_clips: 3` to animate only 3 shots and see how long it takes.
 - Fastest preview: set `video.enabled: false` and every shot becomes a moving still.
-- Out of memory: lower `video.frames` to 33 and `video.width`/`height` to 512×288.
-  Close the browser tab running the ComfyUI page while the app runs.
+- Out of memory: lower `video.tile_size` to 192, then `video.frames` to 33. Only as a last
+  resort lower `video.width`/`height` (and `image.wide_width`/`wide_height` to match),
+  since smaller sizes bring back flicker. Close the ComfyUI browser tab while the app runs.
 - If a clip fails, that shot becomes a still and `final_report.json` says so. The
   episode still gets made.
 - If ComfyUI crashes, the app waits up to 3 minutes for it to come back, then resubmits.
@@ -101,7 +159,9 @@ lists each missing node or file.
    (right-click the node, then Title), such as `Positive Prompt` or `Start Image`.
 2. Export it with Workflow > Export (API) into `workflows\images\` or `workflows\video\`.
 3. Copy the matching `.inputs.yaml` next to it, rename it, and adjust the node titles.
-4. Point `image.keyframe_workflow`, `image.reference_workflow` or `video.workflow` at the new name.
+4. Keep the same inputs as the workflow you replace (see its `.inputs.yaml`), or point
+   `video.workflow`, `audio.voice_design_workflow`, `audio.voice_clone_workflow` or
+   `audio.music_workflow` at the new name.
 
 Video workflows must save frames with **Save Image** (not a video node); the app turns
-the frames into a clip.
+the frames into a clip. Audio workflows must end in **Save Audio**.

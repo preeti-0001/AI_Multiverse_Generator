@@ -1,110 +1,134 @@
-# Main settings. Machine-specific values (URLs, root path) can be overridden in .env.
+# Main settings. Machine-specific values (URLs) can be overridden in .env.
 
 paths:
-  knowledge_base: data/knowledge_base
-  database: data/database/multiverse.db
-  exports: data/exports
-  stories: stories
+  library: assets_library   # world/character design images and voice references
+  stories: stories          # per-story images, audio and video (story text lives in MongoDB)
   prompts: prompts
   logs: logs
+  exports: data/exports     # `mvgen kb export` / `mvgen story export` write here
+
+mongo:
+  uri: mongodb://localhost:27017
+  database: multiverse
 
 llm:
   base_url: http://localhost:11434
-  model: qwen3:4b
-  num_ctx: 16384            # practical limit on 8 GB; the model supports more
-  num_predict: 4096         # max tokens per reply; reserved out of num_ctx
+  model: qwen3:4b-instruct-2507
+  num_ctx: 16384
+  num_predict: 4096
   creative_temperature: 0.8
   structured_temperature: 0.1
   send_think_flag: true     # sends "think": false; set false if your Ollama version rejects it
-  structured_retries: 1     # retries with the validation error appended
+  structured_retries: 1
   connect_timeout: 10
-  read_timeout: 600         # seconds between streamed chunks
-  chars_per_token: 3.5      # used to estimate prompt size before sending
+  read_timeout: 600
+  chars_per_token: 3.5
 
 comfyui:
   base_url: http://127.0.0.1:8188
   workflows: workflows
   poll_seconds: 2
-  image_timeout: 600        # seconds per image job
-  video_timeout: 2400       # seconds per video clip
-  restart_wait: 180         # wait this long for ComfyUI to come back after a crash
+  image_timeout: 600
+  video_timeout: 3600       # per clip; 1280x704 on 8 GB is slow
+  audio_timeout: 900
+  restart_wait: 180
   job_retries: 1
-
-# Images: SDXL. See docs/COMFYUI_SETUP.md for the files these names refer to.
-image:
-  checkpoint: sd_xl_base_1.0.safetensors
-  reference_workflow: character_reference
-  keyframe_workflow: keyframe_ipadapter   # "keyframe" if you skip IP-Adapter
-  style: "cinematic animated film still, consistent character design, soft volumetric light"
-  negative: "text, watermark, logo, blurry, deformed, extra fingers, bad anatomy, cropped, lowres"
-  steps: 25
-  cfg: 6.0
-  sampler: dpmpp_2m
-  scheduler: karras
-  reference_width: 832
-  reference_height: 1216
-  keyframe_width: 1344
-  keyframe_height: 768
-  ipadapter_preset: "PLUS (high strength)"
-  ipadapter_weight: 0.65
-
-# Image-to-video: Wan 2.2 TI2V 5B, sized for 8 GB VRAM.
-video:
-  enabled: true             # false = every shot is a still with a slow pan/zoom
-  workflow: image_to_video_wan22_5b
-  unet: wan2.2_ti2v_5B_fp16.safetensors
-  text_encoder: umt5_xxl_fp8_e4m3fn_scaled.safetensors
-  vae: wan2.2_vae.safetensors
-  width: 640
-  height: 352
-  frames: 49                # 4n+1; 49 frames at 24 fps is about 2 seconds
-  fps: 24
-  steps: 20
-  cfg: 5.0
-  shift: 8.0
-  sampler: uni_pc
-  scheduler: simple
-  max_stretch: 2.0          # slow a clip down at most 2x to fill its shot, else use a still
-  max_clips: 0              # 0 = no limit; e.g. 3 to try video on the first 3 shots only
-
-shots:
-  max_shots_per_scene: 10
-  min_seconds: 2.0
-  max_seconds: 8.0
-  words_per_second: 2.6     # estimates line length until TTS is added
-  line_padding: 0.6
-
-export:
-  ffmpeg: ffmpeg            # full path if FFmpeg is not on PATH
-  ffprobe: ffprobe
-  width: 1280
-  height: 720
-  fps: 24
-  crf: 20
-  preset: medium
-  subtitles: soft           # soft (selectable track), burn (drawn into the picture) or none
 
 gpu:
   free_comfyui_before_llm: true
   unload_llm_before_comfyui: true
 
 story:
-  # First-milestone limits. Raise them once the pipeline is reliable.
   max_scenes: 3
   min_scenes: 2
   max_characters: 2
   max_dialogue_lines_per_scene: 6
   target_seconds: 90
-  # Selection: how many recent stories to look at when avoiding repeats,
-  # and how much to down-weight a repeated world/genre/theme.
   recent_window: 5
   repeat_penalty: 0.25
+  new_world_chance: 0.3     # once worlds exist, how often a story asks for a brand-new world
   max_context_characters: 12
   max_context_events: 30
 
 approvals:
-  screenplay: true    # gate after the continuity check
-  designs: true       # gate after reference sheets (Phase 3+)
-  episode: true       # gate before the KB update (Phase 5+)
+  screenplay: true          # after the continuity check
+  designs: true             # after world and character design images
+  episode: true             # before the story's worlds, characters and events become canon
 
-publishable: false    # when true, refuse models with commercial_ok: false (config/models.yaml)
+# Images (SDXL). Every image in a world uses that world's art style:
+# its visual_style text plus its style image through IP-Adapter.
+image:
+  checkpoint: sd_xl_base_1.0.safetensors   # a world can override this with its own "checkpoint"
+  style_suffix: "consistent art style, high detail, coherent lighting"
+  negative: "text, watermark, logo, signature, blurry, deformed, extra fingers, extra limbs, bad anatomy, cropped, lowres, photo collage, split screen, multiple views"
+  steps: 25
+  cfg: 6.0
+  sampler: dpmpp_2m
+  scheduler: karras
+  portrait_width: 832
+  portrait_height: 1216
+  wide_width: 1280          # same as the video, so keyframes are not cropped
+  wide_height: 704
+  ipadapter_preset: "PLUS (high strength)"
+  style_weight: 0.6
+  character_weight: 0.7
+  use_ipadapter: true       # false = prompts only (weaker consistency)
+
+# Image-to-video: Wan 2.2 TI2V 5B at its native size, with tiled decoding for 8 GB.
+video:
+  enabled: true
+  workflow: image_to_video_wan22_5b
+  unet: wan2.2_ti2v_5B_fp16.safetensors
+  text_encoder: umt5_xxl_fp8_e4m3fn_scaled.safetensors
+  vae: wan2.2_vae.safetensors
+  width: 1280
+  height: 704
+  frames: 49                # 4n+1; about 2 seconds at 24 fps
+  fps: 24
+  steps: 20
+  cfg: 5.0
+  shift: 8.0
+  sampler: uni_pc
+  scheduler: simple
+  tile_size: 256
+  temporal_size: 32
+  negative: "morphing, warping, flicker, jitter, changing face, identity change, distorted face, extra limbs, blurry, low quality, text, watermark, sudden cuts, fast motion"
+  motion_suffix: "subtle natural motion, stable camera, consistent character, same face throughout"
+  max_stretch: 2.0
+  max_clips: 0
+
+# Audio: Qwen3-TTS (voice design + cloning) and ACE-Step 1.5 music, both through ComfyUI.
+audio:
+  tts_enabled: true
+  voice_design_workflow: voice_design
+  voice_clone_workflow: voice_clone
+  tts_model_size: "1.7B"
+  language: English
+  voice_sample_text: "The rain had not stopped for three days, but I kept walking, because somebody had to."
+  narrator_voice: "A calm, warm, mature storyteller voice with clear diction and a slow pace"
+  music_enabled: true
+  music_workflow: music_ace_step
+  music_checkpoint: ace_step_1.5_turbo_aio.safetensors
+  music_volume: 0.22
+  dialogue_volume: 1.0
+  gap_between_lines: 0.35
+
+shots:
+  max_shots_per_scene: 4
+  min_seconds: 2.0
+  max_seconds: 8.0
+  words_per_second: 2.6     # only used when TTS is off
+  line_padding: 0.6
+
+export:
+  ffmpeg: ffmpeg
+  ffprobe: ffprobe
+  width: 1280
+  height: 720
+  fps: 24
+  crf: 20
+  preset: medium
+  subtitles: burn           # burn (always visible), soft (selectable track) or none
+  speaker_names: true
+
+publishable: false

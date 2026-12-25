@@ -83,8 +83,8 @@
       "title": "Video Size"
     },
     "inputs": {
-      "width": 640,
-      "height": 352,
+      "width": 1280,
+      "height": 704,
       "length": 49,
       "batch_size": 1,
       "vae": [
@@ -128,7 +128,7 @@
     }
   },
   "10": {
-    "class_type": "VAEDecode",
+    "class_type": "VAEDecodeTiled",
     "_meta": {
       "title": "Decode"
     },
@@ -140,7 +140,11 @@
       "vae": [
         "3",
         0
-      ]
+      ],
+      "tile_size": 256,
+      "overlap": 64,
+      "temporal_size": 32,
+      "temporal_overlap": 8
     }
   },
   "11": {

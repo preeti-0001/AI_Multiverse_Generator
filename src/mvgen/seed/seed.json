@@ -1,0 +1,344 @@
+{
+  "genres": [
+    {
+      "id": "GEN_001",
+      "name": "Mystery",
+      "kind": "genre",
+      "description": "A small-scale investigation with a clear reveal",
+      "tone": "Moody, curious",
+      "weight": 1.2
+    },
+    {
+      "id": "GEN_002",
+      "name": "Quiet drama",
+      "kind": "genre",
+      "description": "Character-driven, little action, strong emotional turn",
+      "tone": "Tender, reflective",
+      "weight": 1
+    },
+    {
+      "id": "GEN_003",
+      "name": "Folk horror",
+      "kind": "genre",
+      "description": "Unease, rituals and the unknown in an isolated place",
+      "tone": "Eerie, tense",
+      "weight": 0.8
+    },
+    {
+      "id": "GEN_004",
+      "name": "Adventure",
+      "kind": "genre",
+      "description": "A journey across dangerous land, sea or sky",
+      "tone": "Hopeful, rugged",
+      "weight": 1
+    },
+    {
+      "id": "GEN_005",
+      "name": "Fable",
+      "kind": "genre",
+      "description": "A simple story with a clear moral and a touch of wonder",
+      "tone": "Warm, whimsical",
+      "weight": 1
+    },
+    {
+      "id": "GEN_006",
+      "name": "Romance",
+      "kind": "genre",
+      "description": "Two characters drawn together against an obstacle",
+      "tone": "Bittersweet",
+      "weight": 0.7
+    },
+    {
+      "id": "GEN_007",
+      "name": "Political intrigue",
+      "kind": "genre",
+      "description": "Power, secrets and bargains between factions",
+      "tone": "Tense, clever",
+      "weight": 0.8
+    },
+    {
+      "id": "GEN_008",
+      "name": "Cosmic mystery",
+      "kind": "genre",
+      "description": "Strange encounters at the edges of reality",
+      "tone": "Awed, uncanny",
+      "weight": 0.7
+    },
+    {
+      "id": "GEN_009",
+      "name": "Comedy",
+      "kind": "genre",
+      "description": "A light story built on misunderstanding or mishap",
+      "tone": "Playful",
+      "weight": 0.8
+    },
+    {
+      "id": "GEN_010",
+      "name": "Science fiction",
+      "kind": "genre",
+      "description": "Technology changes how people live, for better or worse",
+      "tone": "Curious, wary",
+      "weight": 1
+    },
+    {
+      "id": "FMT_001",
+      "name": "Standalone short",
+      "kind": "format",
+      "description": "One self-contained episode with a full arc",
+      "typical_length_seconds": 90,
+      "weight": 1.5
+    },
+    {
+      "id": "FMT_002",
+      "name": "Character vignette",
+      "kind": "format",
+      "description": "A single moment that reveals who a character is",
+      "typical_length_seconds": 60,
+      "weight": 1
+    },
+    {
+      "id": "FMT_003",
+      "name": "Crossover episode",
+      "kind": "format",
+      "description": "Characters or objects pass between two worlds; needs a crossing",
+      "typical_length_seconds": 120,
+      "weight": 0.5
+    },
+    {
+      "id": "FMT_004",
+      "name": "Origin story",
+      "kind": "format",
+      "description": "How a character, object or place came to be",
+      "typical_length_seconds": 90,
+      "weight": 0.8
+    }
+  ],
+  "themes": [
+    {
+      "id": "THM_001",
+      "name": "Lost and found",
+      "emotion": "Longing turning to hope",
+      "direction": "Something or someone lost returns changed",
+      "weight": 1.2
+    },
+    {
+      "id": "THM_002",
+      "name": "The cost of truth",
+      "emotion": "Tension and resolve",
+      "direction": "Learning the truth costs the hero something real",
+      "weight": 1
+    },
+    {
+      "id": "THM_003",
+      "name": "Belonging",
+      "emotion": "Loneliness to warmth",
+      "direction": "An outsider finds or builds a place",
+      "weight": 1
+    },
+    {
+      "id": "THM_004",
+      "name": "Second chances",
+      "emotion": "Regret to relief",
+      "direction": "A character gets to undo or redo a mistake",
+      "weight": 1
+    },
+    {
+      "id": "THM_005",
+      "name": "Fear of change",
+      "emotion": "Anxiety to acceptance",
+      "direction": "Clinging to the old way until it breaks",
+      "weight": 0.8
+    },
+    {
+      "id": "THM_006",
+      "name": "Sacrifice",
+      "emotion": "Grief and pride",
+      "direction": "Someone gives up something precious for others",
+      "weight": 0.8
+    },
+    {
+      "id": "THM_007",
+      "name": "Memory and identity",
+      "emotion": "Confusion to clarity",
+      "direction": "Who are we without our memories, or with someone else's",
+      "weight": 0.9
+    },
+    {
+      "id": "THM_008",
+      "name": "Hope in small things",
+      "emotion": "Quiet joy",
+      "direction": "Tiny acts of kindness change a hard day",
+      "weight": 1
+    }
+  ],
+  "start_ideas": [
+    {
+      "id": "IDEA_001",
+      "title": "The wrong delivery",
+      "prompt": "Someone receives a package addressed to a person who died years ago."
+    },
+    {
+      "id": "IDEA_002",
+      "title": "Echo at dusk",
+      "prompt": "At sunset a voice calls a name from the edge of the settlement, in the listener's own voice."
+    },
+    {
+      "id": "IDEA_003",
+      "title": "The light goes out",
+      "prompt": "The one light that keeps a community safe fails on the worst possible night."
+    },
+    {
+      "id": "IDEA_004",
+      "title": "Borrowed time",
+      "prompt": "An apprentice discovers their teacher has very little time left."
+    },
+    {
+      "id": "IDEA_005",
+      "title": "The door that knocks back",
+      "prompt": "A sealed door is knocked on from the other side."
+    },
+    {
+      "id": "IDEA_006",
+      "title": "A shelter for strangers",
+      "prompt": "A stranger begs for shelter just before something dangerous arrives."
+    },
+    {
+      "id": "IDEA_007",
+      "title": "The refusal",
+      "prompt": "A force that always answered a character's request refuses for the first time."
+    },
+    {
+      "id": "IDEA_008",
+      "title": "A gift with strings",
+      "prompt": "An anonymous gift solves a problem and creates a bigger one."
+    },
+    {
+      "id": "IDEA_009",
+      "title": "Two of me",
+      "prompt": "A character meets someone who looks exactly like them but lived a different life."
+    },
+    {
+      "id": "IDEA_010",
+      "title": "The last map",
+      "prompt": "A map shows a place that should not exist."
+    }
+  ],
+  "story_planner": [
+    {
+      "id": "SP_001",
+      "name": "Hook",
+      "description": "An image or question in the first seconds that makes the viewer stay",
+      "required": true,
+      "order": 1
+    },
+    {
+      "id": "SP_002",
+      "name": "Main character",
+      "description": "Who the story follows and what they want right now",
+      "required": true,
+      "order": 2
+    },
+    {
+      "id": "SP_003",
+      "name": "Want vs need",
+      "description": "What the main character wants versus what they actually need",
+      "required": true,
+      "order": 3
+    },
+    {
+      "id": "SP_004",
+      "name": "Supporting characters",
+      "description": "Who helps or blocks them; reuse existing characters where they fit",
+      "required": false,
+      "order": 4
+    },
+    {
+      "id": "SP_005",
+      "name": "Setting",
+      "description": "Where and when, using a key location of the world",
+      "required": true,
+      "order": 5
+    },
+    {
+      "id": "SP_006",
+      "name": "Main conflict",
+      "description": "The single obstacle that drives the story",
+      "required": true,
+      "order": 6
+    },
+    {
+      "id": "SP_007",
+      "name": "Beginning",
+      "description": "The ordinary situation and the moment it is disrupted",
+      "required": true,
+      "order": 7
+    },
+    {
+      "id": "SP_008",
+      "name": "Turning point",
+      "description": "A moment that changes the direction of the story",
+      "required": true,
+      "order": 8
+    },
+    {
+      "id": "SP_009",
+      "name": "Climax",
+      "description": "The highest-stakes moment where the conflict is faced",
+      "required": true,
+      "order": 9
+    },
+    {
+      "id": "SP_010",
+      "name": "Ending",
+      "description": "How things have changed; may leave one question open",
+      "required": true,
+      "order": 10
+    },
+    {
+      "id": "SP_011",
+      "name": "Multiverse link",
+      "description": "One connection to another world, character or past story",
+      "required": false,
+      "order": 11
+    },
+    {
+      "id": "SP_012",
+      "name": "Visual signature",
+      "description": "One memorable image that could be the episode's thumbnail",
+      "required": false,
+      "order": 12
+    }
+  ],
+  "rules": [
+    {
+      "id": "RULE_001",
+      "rule_type": "requires_crossing",
+      "subject": "*",
+      "description": "Characters appear outside their home world only after a recorded crossing event"
+    },
+    {
+      "id": "RULE_002",
+      "rule_type": "guidance",
+      "subject": "*",
+      "description": "Alternate versions of a character share their original's core values and voice but not their memories"
+    },
+    {
+      "id": "RULE_003",
+      "rule_type": "guidance",
+      "subject": "*",
+      "description": "Dead characters may be mentioned or remembered but never appear on screen"
+    },
+    {
+      "id": "RULE_004",
+      "rule_type": "guidance",
+      "subject": "*",
+      "description": "A world's technology and magic never exceed what its design allows"
+    },
+    {
+      "id": "RULE_005",
+      "rule_type": "guidance",
+      "subject": "*",
+      "description": "Alternate selves who meet feel an unexplained recognition, never instant friendship"
+    }
+  ]
+}

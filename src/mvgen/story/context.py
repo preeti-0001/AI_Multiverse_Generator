@@ -1,94 +1,87 @@
-"""Builds the slice of the knowledge base a prompt needs, instead of whole CSVs."""
+"""Builds the slice of the knowledge base a prompt needs."""
 from __future__ import annotations
 
-import json
-import sqlite3
 from typing import Any
 
-from .. import db
-from ..config import Settings
-from .models import Selection
+from ..store import Store
+
+SKIP_KEYS = {"name_key", "created_at", "updated_at", "images", "image_location", "canon_status",
+             "created_by_story", "voice_reference", "checkpoint", "source"}
 
 
-def compact(row: dict[str, Any], skip: tuple[str, ...] = ()) -> str:
-    """One KB row as 'key: value; key: value', skipping empties and internal keys."""
-    parts = [
-        f"{k}: {v}"
-        for k, v in row.items()
-        if not k.startswith("_") and k not in skip and str(v).strip()
-    ]
+def compact(row: dict[str, Any], skip: set[str] = SKIP_KEYS) -> str:
+    parts = []
+    for k, v in row.items():
+        if k.startswith("_") or k in skip or v in (None, "", [], {}):
+            continue
+        if isinstance(v, list):
+            v = "; ".join(x if isinstance(x, str) else compact(x) for x in v)
+        elif isinstance(v, dict):
+            v = compact(v)
+        parts.append(f"{k}: {v}")
     return "; ".join(parts)
 
 
-def world_characters(settings: Settings, conn: sqlite3.Connection, world_id: str) -> list[sqlite3.Row]:
-    limit = settings.story.max_context_characters
-    return conn.execute(
-        "SELECT * FROM characters WHERE world_id = ? OR world_id IS NULL OR world_id = '' "
-        "ORDER BY (status = 'alive') DESC, character_id LIMIT ?",
-        (world_id, limit),
-    ).fetchall()
-
-
-def cast_text(chars: list[sqlite3.Row]) -> str:
-    if not chars:
-        return "(no existing characters in this world)"
-    lines = []
-    for c in chars:
-        profile = json.loads(c["profile"] or "{}")
-        extra = f" (alternate of {c['original_id']})" if c["original_id"] else ""
-        lines.append(f"- {c['character_id']} {c['name']} [{c['status']}]{extra}: {compact(profile)}")
-    return "\n".join(lines)
-
-
-def relevant_rules(settings: Settings, conn: sqlite3.Connection, world_id: str, char_ids: list[str]) -> list[dict]:
-    s = settings.kb_schema.table("continuity_rules")
-    out = []
-    for r in db.records(conn, "continuity_rules"):
-        subject = (r.get(s.subject_column) or "").strip() if s.subject_column else ""
-        if not subject or subject in ("*", world_id) or subject in char_ids:
-            out.append(r)
-    return out
-
-
-def rules_text(rules: list[dict]) -> str:
-    return "\n".join(f"- {compact(r)}" for r in rules) or "(none)"
-
-
-def events_text(settings: Settings, conn: sqlite3.Connection, world_id: str, char_ids: list[str]) -> str:
-    marks = ",".join("?" * len(char_ids)) or "''"
-    rows = conn.execute(
-        f"SELECT * FROM events WHERE world_id = ? OR character_id IN ({marks}) ORDER BY seq DESC, event_id DESC LIMIT ?",
-        (world_id, *char_ids, settings.story.max_context_events),
-    ).fetchall()
-    if not rows:
-        return "(no recorded events yet)"
-    return "\n".join(
-        f"- [{r['story_id'] or 'seed'}] {r['character_id'] or ''} {r['kind']}: {r['detail']}" for r in reversed(rows)
+def world_text(world: dict) -> str:
+    sp = world.get("main_species") or {}
+    others = ", ".join(f"{s['name']} ({s.get('status', '')})" for s in world.get("other_species", []))
+    locs = "; ".join(f"{l['name']}: {l['description']}" for l in world.get("key_locations", []))
+    return (
+        f"World {world['world_id']} {world['name']}: {world.get('description', '')}\n"
+        f"Era: {world.get('era', '')}. Current year: {world.get('current_year', '')} ({world.get('calendar', '')})\n"
+        f"Technology: {world.get('technology', '')}\nMagic: {world.get('magic', '')}\n"
+        f"Main species: {sp.get('name', '')}: {sp.get('description', '')}\nOther species: {others}\n"
+        f"Key locations: {locs}\nRules: {'; '.join(world.get('rules', []))}\n"
+        f"Never appears here: {', '.join(world.get('forbidden_terms', []))}"
     )
 
 
-def selection_text(conn: sqlite3.Connection, sel: Selection) -> str:
-    world = db.record(conn, "worlds", sel.world_id) or {}
-    genre = db.record(conn, "genres_formats", sel.genre_id) or {}
-    theme = db.record(conn, "themes", sel.theme_id) or {}
-    lines = [
-        f"World {sel.world_id} {sel.world_name}: {compact(world)}",
-        f"Genre {sel.genre_id} {sel.genre_name}: {compact(genre)}",
-        f"Theme {sel.theme_id} {sel.theme_name}: {compact(theme)}",
-    ]
+def worlds_list(worlds: list[dict]) -> str:
+    return "\n".join(f"- {w['world_id']} {w['name']}: {w.get('description', '')[:160]}" for w in worlds) or "(none yet)"
+
+
+def character_line(c: dict) -> str:
+    extra = f" (alternate of {c['original_id']})" if c.get("original_id") else ""
+    return (
+        f"- {c['character_id']} {c['name']} [{c.get('status', 'alive')}]{extra}, {c.get('role', '')}, "
+        f"{c.get('species', '')}: {c.get('appearance', '')}; personality: {c.get('personality', '')}; "
+        f"history: {c.get('history', '')}"
+    )
+
+
+def cast_text(chars: list[dict]) -> str:
+    return "\n".join(character_line(c) for c in chars) or "(no existing characters in this world yet)"
+
+
+def rules_text(store: Store, world: dict | None) -> str:
+    lines = [f"- {r['description']}" for r in store.reference("rules")]
+    if world:
+        lines += [f"- {world['name']}: {r}" for r in world.get("rules", [])]
+        if world.get("forbidden_terms"):
+            lines.append(f"- {world['name']} never has: {', '.join(world['forbidden_terms'])}")
+    return "\n".join(lines) or "(none)"
+
+
+def events_text(store: Store, world_id: str, char_ids: list[str], limit: int) -> str:
+    rows = store.events(world_id=world_id, character_ids=char_ids, limit=limit)
+    return "\n".join(
+        f"- [{r.get('story_id') or ''}] {r.get('character_id') or ''} {r['kind']}: {r.get('detail', '')}" for r in rows
+    ) or "(no recorded events yet)"
+
+
+def genre_theme_text(store: Store, sel) -> str:
+    genre = store.reference_one("genres", sel.genre_id) or {}
+    theme = store.reference_one("themes", sel.theme_id) or {}
+    lines = [f"Genre: {sel.genre_name}: {compact(genre)}", f"Theme: {sel.theme_name}: {compact(theme)}"]
     if sel.format_id:
-        fmt = db.record(conn, "genres_formats", sel.format_id) or {}
-        lines.append(f"Format {sel.format_id} {sel.format_name}: {compact(fmt)}")
+        lines.append(f"Format: {sel.format_name}: {compact(store.reference_one('genres', sel.format_id) or {})}")
     return "\n".join(lines)
 
 
-def start_idea_text(conn: sqlite3.Connection, sel: Selection) -> str:
-    if not sel.start_idea_id:
-        return "(none)"
-    idea = db.record(conn, "start_here", sel.start_idea_id) or {}
-    return compact(idea) or "(none)"
+def idea_text(store: Store, sel) -> str:
+    idea = store.reference_one("start_ideas", sel.start_idea_id) if sel.start_idea_id else None
+    return f"{idea['title']}: {idea['prompt']}" if idea else "(none)"
 
 
-def planner_text(conn: sqlite3.Connection) -> str:
-    rows = db.records(conn, "story_planner")
-    return "\n".join(f"- {r['_name']}: {compact(r)}" for r in rows) or "(none)"
+def planner_text(store: Store) -> str:
+    return "\n".join(f"- {r['name']}: {r['description']}" for r in store.reference("story_planner")) or "(none)"

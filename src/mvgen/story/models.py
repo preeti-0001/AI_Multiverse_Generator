@@ -1,14 +1,14 @@
-"""Data shapes for every story stage. These Pydantic models are the only schema
-source: the JSON schema sent to Ollama is generated from them."""
+"""Data shapes for every stage. These Pydantic models are the only schema source:
+the JSON schema sent to Ollama is generated from them."""
 from __future__ import annotations
 
 from pydantic import BaseModel, Field
 
+# ---- selection and worlds ----------------------------------------------------
+
 
 class Selection(BaseModel):
     seed: int
-    world_id: str
-    world_name: str
     genre_id: str
     genre_name: str
     theme_id: str
@@ -16,15 +16,79 @@ class Selection(BaseModel):
     format_id: str | None = None
     format_name: str | None = None
     start_idea_id: str | None = None
+    world_mode: str  # "existing" or "new"
+    world_hint_id: str | None = None  # existing world Python suggests when world_mode is "existing"
+
+
+class WorldChoice(BaseModel):
+    world_id: str = Field(description="ID of an existing world to reuse, or empty string for a new world")
+    world_name: str = Field(description="Name of the world (existing or new)")
+    concept: str = Field(description="For a new world: 2-3 sentences on what makes it distinctive")
+
+
+class Star(BaseModel):
+    name: str
+    description: str
+
+
+class Planet(BaseModel):
+    name: str
+    description: str
+    is_home_world: bool
+    moons: list[str]
+
+
+class StarSystem(BaseModel):
+    name: str
+    stars: list[Star]
+    planets: list[Planet]
+    description: str
+
+
+class Species(BaseModel):
+    name: str
+    status: str = Field(description="dominant, common, rare, rumoured or extinct")
+    description: str
+    appearance: str = Field(description="Visual description for an image")
+    culture: str
+
+
+class KeyLocation(BaseModel):
+    name: str
+    description: str
+
+
+class WorldDesign(BaseModel):
+    name: str
+    description: str
+    era: str
+    current_year: int = Field(description="The year stories currently take place, in the world's own calendar")
+    calendar: str = Field(description="How years are counted, e.g. 'Years after the Founding'")
+    technology: str
+    magic: str
+    rules: list[str] = Field(description="Laws of this world that stories must never break")
+    forbidden_terms: list[str] = Field(
+        description="Single words for things that must never appear in this world, e.g. electricity, guns"
+    )
+    key_locations: list[KeyLocation]
+    visual_style: str = Field(
+        description="One art style for everything in this world: medium, rendering, palette, lighting, mood"
+    )
+    allowed_genres: list[str] = Field(description="Genre IDs that suit this world")
+    star_system: StarSystem
+    main_species: Species
+    other_species: list[Species]
+
+
+# ---- plan and characters ------------------------------------------------------
 
 
 class PlanCharacter(BaseModel):
-    character_id: str = Field(
-        description="Existing character ID from the cast list, or empty string for a new character"
-    )
+    character_id: str = Field(description="Existing character ID from the cast list, or empty string for a new character")
     name: str
     role: str = Field(description="protagonist, antagonist, supporting, ...")
-    description: str = Field(description="For new characters: appearance and personality. Else may be empty.")
+    description: str = Field(description="For new characters: who they are, look and personality in one or two sentences")
+    alternate_of: str = Field(description="For an alternate version of an existing character in another world: that character's ID, else empty")
 
 
 class Plan(BaseModel):
@@ -38,6 +102,34 @@ class Plan(BaseModel):
     climax: str
     ending: str
     connections: list[str] = Field(description="Links to existing characters, events or worlds")
+
+
+class Outfit(BaseModel):
+    name: str
+    description: str = Field(description="Clothing only, for an image prompt")
+
+
+class Relationship(BaseModel):
+    character_id: str
+    kind: str
+
+
+class CharacterDesign(BaseModel):
+    name: str
+    role: str
+    species: str
+    birth_year: int = Field(description="Year of birth in the world's calendar")
+    appearance: str = Field(description="Face, hair, body, skin, distinctive marks; no clothing")
+    clothing: str = Field(description="Everyday outfit")
+    outfits: list[Outfit] = Field(description="Exactly 5 different outfits")
+    personality: str
+    voice: str = Field(description="How they sound: gender, age, pitch, pace, accent, texture")
+    relationships: list[Relationship]
+    history: str
+    timeline_position: str = Field(description="Where they are in their life story when this episode starts")
+
+
+# ---- scenes ---------------------------------------------------------------------
 
 
 class SceneOutline(BaseModel):
@@ -55,7 +147,7 @@ class SceneList(BaseModel):
 
 class DialogueLine(BaseModel):
     character_id: str = Field(description="Speaker's character ID, or NARRATOR")
-    text: str
+    text: str = Field(description="Only the spoken words, no stage directions")
     emotion: str
     on_screen: bool = Field(description="false if the speaker is off-screen or seen from behind")
 
@@ -72,6 +164,7 @@ class Scene(BaseModel):
     camera_notes: str
     mood: str
     sound: str
+    music: str = Field(default="", description="Mood and instruments for this scene's background music")
 
 
 class Screenplay(BaseModel):
@@ -90,6 +183,16 @@ class SoftNotes(BaseModel):
     notes: list[SoftNote]
 
 
+class StoryEvent(BaseModel):
+    character_id: str = Field(description="Character affected, or empty string for a world event")
+    kind: str = Field(description="death, injury, travel, reveal, meeting, gain or loss")
+    detail: str
+
+
+class StoryEvents(BaseModel):
+    events: list[StoryEvent]
+
+
 class ContinuityFinding(BaseModel):
     level: str  # error | warning | info
     check: str
@@ -102,35 +205,24 @@ class ContinuityReport(BaseModel):
     findings: list[ContinuityFinding]
 
 
-# ---- production (cast, timing, shots, media) ------------------------------
-
-class CastMember(BaseModel):
-    character_id: str
-    name: str
-    role: str
-    is_new: bool
-    visual: str = Field(description="Appearance and clothing used in every image prompt")
-
-
-class Cast(BaseModel):
-    style: str
-    world_style: str
-    members: list[CastMember]
+# ---- production ---------------------------------------------------------------------
 
 
 class LineTiming(BaseModel):
     scene_id: str
     index: int
     character_id: str
+    speaker: str
     text: str
     emotion: str
     on_screen: bool
     seconds: float
-    start: float = 0.0  # offset inside its shot, filled in by shot planning
+    audio: str | None = None  # file under the story folder
+    start: float = 0.0  # offset inside its shot
 
 
 class LineTimings(BaseModel):
-    method: str  # "estimate" until TTS exists, then "tts"
+    method: str  # "tts" or "estimate"
     lines: list[LineTiming]
 
 
@@ -139,7 +231,7 @@ class ShotDraft(BaseModel):
     character_id: str = Field(description="The one character in frame, or empty string for none")
     camera_move: str = Field(description="static, slow push in, slow pull out, pan left or pan right")
     visual_description: str = Field(description="What is in the frame, for the image prompt")
-    motion: str = Field(description="One simple movement during the shot, for the video prompt")
+    motion: str = Field(description="One small, slow movement during the shot, for the video prompt")
     line_indexes: list[int] = Field(description="Indexes of the dialogue lines spoken during this shot")
     duration_seconds: float
 
@@ -154,6 +246,7 @@ class Shot(BaseModel):
     index: int
     shot_type: str
     character_id: str | None
+    outfit: str | None = None
     camera_move: str
     visual_description: str
     motion: str
@@ -172,7 +265,7 @@ class ShotPlan(BaseModel):
 
 class ClipRecord(BaseModel):
     shot_id: str
-    mode: str  # "video" or "still"
+    mode: str
     clip: str | None = None
     note: str = ""
 
@@ -189,4 +282,6 @@ class FinalReport(BaseModel):
     shots: int
     video_shots: int
     still_shots: int
+    dialogue_lines: int
+    music_cues: int
     problems: list[str]

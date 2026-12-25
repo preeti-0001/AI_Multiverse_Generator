@@ -1,4 +1,4 @@
-"""Settings: config/settings.yaml + config/kb_schema.yaml + config/models.yaml + .env.
+"""Settings: config/settings.yaml + config/models.yaml + .env.
 
 Precedence: environment variables (including .env) > YAML > defaults below.
 """
@@ -14,12 +14,16 @@ from pydantic import BaseModel, Field
 
 
 class PathsConfig(BaseModel):
-    knowledge_base: str = "data/knowledge_base"
-    database: str = "data/database/multiverse.db"
-    exports: str = "data/exports"
-    stories: str = "stories"
+    library: str = "assets_library"      # world and character design images, voice references
+    stories: str = "stories"             # per-story images, audio and video
     prompts: str = "prompts"
     logs: str = "logs"
+    exports: str = "data/exports"
+
+
+class MongoConfig(BaseModel):
+    uri: str = "mongodb://localhost:27017"
+    database: str = "multiverse"
 
 
 class LLMConfig(BaseModel):
@@ -40,67 +44,11 @@ class ComfyUIConfig(BaseModel):
     base_url: str = "http://127.0.0.1:8188"
     workflows: str = "workflows"
     poll_seconds: float = 2.0
-    image_timeout: float = 600        # seconds per image job
-    video_timeout: float = 2400       # seconds per video clip job
-    restart_wait: float = 180         # how long to wait for ComfyUI to come back after a crash
-    job_retries: int = 1              # resubmits after a crash or failed job
-
-
-class VideoConfig(BaseModel):
-    enabled: bool = True
-    workflow: str = "image_to_video_wan22_5b"
-    unet: str = "wan2.2_ti2v_5B_fp16.safetensors"
-    text_encoder: str = "umt5_xxl_fp8_e4m3fn_scaled.safetensors"
-    vae: str = "wan2.2_vae.safetensors"
-    width: int = 640
-    height: int = 352
-    frames: int = 49                  # 4n+1; 49 frames at 24 fps is about 2 seconds
-    fps: int = 24
-    steps: int = 20
-    cfg: float = 5.0
-    shift: float = 8.0
-    sampler: str = "uni_pc"
-    scheduler: str = "simple"
-    negative: str = "blurry, distorted face, extra limbs, static, flicker, text, watermark, low quality"
-    max_stretch: float = 2.0          # slow a clip down at most this much to fill its shot
-    max_clips: int = 0                # 0 = no limit; otherwise only the first N shots get video
-
-
-class ImageConfig(BaseModel):
-    checkpoint: str = "sd_xl_base_1.0.safetensors"
-    reference_workflow: str = "character_reference"
-    keyframe_workflow: str = "keyframe_ipadapter"   # or "keyframe" (no IP-Adapter)
-    style: str = "cinematic animated film still, consistent character design, soft volumetric light"
-    negative: str = "text, watermark, logo, blurry, deformed, extra fingers, bad anatomy, cropped, lowres"
-    steps: int = 25
-    cfg: float = 6.0
-    sampler: str = "dpmpp_2m"
-    scheduler: str = "karras"
-    reference_width: int = 832
-    reference_height: int = 1216
-    keyframe_width: int = 1344
-    keyframe_height: int = 768
-    ipadapter_preset: str = "PLUS (high strength)"
-    ipadapter_weight: float = 0.65
-
-
-class ShotConfig(BaseModel):
-    max_shots_per_scene: int = 10
-    min_seconds: float = 2.0
-    max_seconds: float = 8.0
-    words_per_second: float = 2.6     # used to estimate line length until TTS exists
-    line_padding: float = 0.6
-
-
-class ExportConfig(BaseModel):
-    ffmpeg: str = "ffmpeg"
-    ffprobe: str = "ffprobe"
-    width: int = 1280
-    height: int = 720
-    fps: int = 24
-    crf: int = 20
-    preset: str = "medium"
-    subtitles: str = "soft"           # soft (selectable track), burn (drawn into the picture) or none
+    image_timeout: float = 600
+    video_timeout: float = 3600
+    audio_timeout: float = 900
+    restart_wait: float = 180
+    job_retries: int = 1
 
 
 class GPUConfig(BaseModel):
@@ -116,6 +64,7 @@ class StoryConfig(BaseModel):
     target_seconds: int = 90
     recent_window: int = 5
     repeat_penalty: float = 0.25
+    new_world_chance: float = 0.3      # chance a story asks for a new world when canon worlds exist
     max_context_characters: int = 12
     max_context_events: int = 30
 
@@ -126,49 +75,95 @@ class ApprovalsConfig(BaseModel):
     episode: bool = True
 
 
-class TableSchema(BaseModel):
-    file: str | list[str]
-    id_column: str
-    name_column: str | None = None
-    references: dict[str, str] = Field(default_factory=dict)
-    # Optional, table-specific columns
-    weight_column: str | None = None
-    allowed_genres_column: str | None = None
-    world_column: str | None = None
-    original_column: str | None = None
-    status_column: str | None = None
-    kind_column: str | None = None
-    rule_type_column: str | None = None
-    subject_column: str | None = None
-    value_column: str | None = None
-    text_column: str | None = None
-
-    @property
-    def file_names(self) -> list[str]:
-        return [self.file] if isinstance(self.file, str) else list(self.file)
-
-
-REQUIRED_TABLES = (
-    "worlds",
-    "characters",
-    "genres_formats",
-    "themes",
-    "continuity_rules",
-    "start_here",
-    "story_planner",
-)
+class ImageConfig(BaseModel):
+    checkpoint: str = "sd_xl_base_1.0.safetensors"
+    style_suffix: str = "consistent art style, high detail, coherent lighting"
+    negative: str = (
+        "text, watermark, logo, signature, blurry, deformed, extra fingers, extra limbs, bad anatomy, "
+        "cropped, lowres, photo collage, split screen, multiple views"
+    )
+    steps: int = 25
+    cfg: float = 6.0
+    sampler: str = "dpmpp_2m"
+    scheduler: str = "karras"
+    portrait_width: int = 832
+    portrait_height: int = 1216
+    wide_width: int = 1280               # matches the video size, so keyframes are not cropped
+    wide_height: int = 704
+    ipadapter_preset: str = "PLUS (high strength)"
+    style_weight: float = 0.6            # how strongly the world's style image steers every picture
+    character_weight: float = 0.7        # how strongly a character's front image steers their look
+    use_ipadapter: bool = True           # false: text prompts only (no ComfyUI_IPAdapter_plus needed)
 
 
-class KBSchema(BaseModel):
-    tables: dict[str, TableSchema]
+class VideoConfig(BaseModel):
+    enabled: bool = True
+    workflow: str = "image_to_video_wan22_5b"
+    unet: str = "wan2.2_ti2v_5B_fp16.safetensors"
+    text_encoder: str = "umt5_xxl_fp8_e4m3fn_scaled.safetensors"
+    vae: str = "wan2.2_vae.safetensors"
+    width: int = 1280                    # Wan 2.2 5B is trained at 1280x704; lower sizes distort
+    height: int = 704
+    frames: int = 49                     # 4n+1; 49 frames at 24 fps is about 2 seconds
+    fps: int = 24
+    steps: int = 20
+    cfg: float = 5.0
+    shift: float = 8.0
+    sampler: str = "uni_pc"
+    scheduler: str = "simple"
+    tile_size: int = 256                 # tiled VAE decode keeps 1280x704 inside 8 GB
+    temporal_size: int = 32
+    negative: str = (
+        "morphing, warping, flicker, jitter, changing face, identity change, distorted face, extra limbs, "
+        "blurry, low quality, text, watermark, sudden cuts, fast motion"
+    )
+    motion_suffix: str = "subtle natural motion, stable camera, consistent character, same face throughout"
+    max_stretch: float = 2.0
+    max_clips: int = 0
 
-    def table(self, name: str) -> TableSchema:
-        return self.tables[name]
+
+class AudioConfig(BaseModel):
+    tts_enabled: bool = True
+    voice_design_workflow: str = "voice_design"
+    voice_clone_workflow: str = "voice_clone"
+    tts_model_size: str = "1.7B"
+    language: str = "English"
+    voice_sample_text: str = (
+        "The rain had not stopped for three days, but I kept walking, because somebody had to."
+    )
+    narrator_voice: str = "A calm, warm, mature storyteller voice with clear diction and a slow pace"
+    music_enabled: bool = True
+    music_workflow: str = "music_ace_step"
+    music_checkpoint: str = "ace_step_1.5_turbo_aio.safetensors"
+    music_volume: float = 0.22           # under dialogue
+    dialogue_volume: float = 1.0
+    gap_between_lines: float = 0.35
+
+
+class ShotConfig(BaseModel):
+    max_shots_per_scene: int = 4
+    min_seconds: float = 2.0
+    max_seconds: float = 8.0
+    words_per_second: float = 2.6        # only used when TTS is off
+    line_padding: float = 0.6
+
+
+class ExportConfig(BaseModel):
+    ffmpeg: str = "ffmpeg"
+    ffprobe: str = "ffprobe"
+    width: int = 1280
+    height: int = 720
+    fps: int = 24
+    crf: int = 20
+    preset: str = "medium"
+    subtitles: str = "burn"              # burn (always visible), soft (selectable track) or none
+    speaker_names: bool = True           # "Mira: ..." in subtitles
 
 
 class Settings(BaseModel):
     root: Path
     paths: PathsConfig = Field(default_factory=PathsConfig)
+    mongo: MongoConfig = Field(default_factory=MongoConfig)
     llm: LLMConfig = Field(default_factory=LLMConfig)
     comfyui: ComfyUIConfig = Field(default_factory=ComfyUIConfig)
     gpu: GPUConfig = Field(default_factory=GPUConfig)
@@ -176,10 +171,10 @@ class Settings(BaseModel):
     approvals: ApprovalsConfig = Field(default_factory=ApprovalsConfig)
     image: ImageConfig = Field(default_factory=ImageConfig)
     video: VideoConfig = Field(default_factory=VideoConfig)
+    audio: AudioConfig = Field(default_factory=AudioConfig)
     shots: ShotConfig = Field(default_factory=ShotConfig)
     export: ExportConfig = Field(default_factory=ExportConfig)
     publishable: bool = False
-    kb_schema: KBSchema
     models: dict[str, Any] = Field(default_factory=dict)
 
     def path(self, key: str) -> Path:
@@ -189,20 +184,17 @@ class Settings(BaseModel):
         p = Path(value)
         return p if p.is_absolute() else self.root / p
 
-    @property
-    def db_path(self) -> Path:
-        return self.path("database")
-
     def story_dir(self, story_id: str) -> Path:
         return self.path("stories") / story_id
 
 
-# Environment variable -> (section, key)
 ENV_OVERRIDES = {
     "OLLAMA_BASE_URL": ("llm", "base_url"),
     "OLLAMA_MODEL": ("llm", "model"),
     "OLLAMA_CONTEXT": ("llm", "num_ctx"),
     "COMFYUI_BASE_URL": ("comfyui", "base_url"),
+    "MONGODB_URI": ("mongo", "uri"),
+    "MONGODB_DATABASE": ("mongo", "database"),
 }
 
 
@@ -217,7 +209,6 @@ def _read_yaml(path: Path) -> dict[str, Any]:
 
 
 def find_root(start: Path | None = None) -> Path:
-    """MVGEN_ROOT if set, else the nearest parent of `start` that has config/settings.yaml."""
     env_root = os.environ.get("MVGEN_ROOT")
     if env_root:
         return Path(env_root).resolve()
@@ -230,7 +221,6 @@ def find_root(start: Path | None = None) -> Path:
 
 def load_settings(root: Path | None = None) -> Settings:
     if root is None:
-        # .env may itself set MVGEN_ROOT, so load it from the cwd first.
         load_dotenv(Path.cwd() / ".env", override=False)
         root = find_root()
     root = Path(root).resolve()
@@ -241,13 +231,5 @@ def load_settings(root: Path | None = None) -> Settings:
         value = os.environ.get(env_key)
         if value:
             data.setdefault(section, {})[key] = value
-
-    schema = _read_yaml(root / "config" / "kb_schema.yaml")
-    if "tables" not in schema:
-        raise ValueError(f"{root / 'config' / 'kb_schema.yaml'} is missing a 'tables' section")
-    missing = [t for t in REQUIRED_TABLES if t not in schema["tables"]]
-    if missing:
-        raise ValueError(f"kb_schema.yaml is missing tables: {', '.join(missing)}")
-
     models = _read_yaml(root / "config" / "models.yaml")
-    return Settings(root=root, kb_schema=KBSchema(**schema), models=models, **data)
+    return Settings(root=root, models=models, **data)

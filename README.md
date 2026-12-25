@@ -1,23 +1,27 @@
 # AI Multiverse Video Generator
 
-Local pipeline that writes interconnected stories in a shared multiverse and, in later
-phases, turns them into short video episodes with ComfyUI.
+Local pipeline that writes interconnected stories in a shared multiverse and turns each
+one into a short episode: world and character design sheets, keyframes, animated clips,
+character voices, music, and burned-in subtitles.
 
-It goes from the knowledge base to a finished MP4: story, screenplay, continuity check,
-shot plan, character portraits, keyframes, short animated clips, and FFmpeg assembly with
-subtitles. Voice and music come next. See [docs/DESIGN.md](docs/DESIGN.md) for the design
-and roadmap, and [docs/COMFYUI_SETUP.md](docs/COMFYUI_SETUP.md) for the ComfyUI models and
-nodes.
+- The knowledge base and every story file live in **MongoDB**. Images, audio and video stay in folders.
+- Worlds and characters are not picked from a list. Each story checks whether its world
+  and characters already exist in MongoDB and creates them when they don't.
+- Every world has **one art style**, used for all of its pictures.
+
+See [docs/COMFYUI_SETUP.md](docs/COMFYUI_SETUP.md) for MongoDB, ComfyUI models and nodes,
+and [docs/DESIGN.md](docs/DESIGN.md) for the design.
 
 ## Setup (Windows, PowerShell)
 
-1. Install [Ollama](https://ollama.com) and pull the model:
+1. Install MongoDB Community Server (as a Windows service), Ollama, ComfyUI and FFmpeg:
+   [docs/COMFYUI_SETUP.md](docs/COMFYUI_SETUP.md). Then pull the model:
 
    ```powershell
-   ollama pull qwen3:4b-instruct-2507
+   ollama pull qwen3:4b
    ```
 
-2. Create the app's own virtual environment (keep it separate from ComfyUI's Python):
+2. Create the app's own virtual environment (separate from ComfyUI's Python):
 
    ```powershell
    cd D:\AI_Multiverse_Generator
@@ -26,99 +30,112 @@ nodes.
    pip install -e ".[dev]"
    ```
 
-3. Optional: copy `.env.example` to `.env` and change the URLs or model.
+3. Optional: copy `.env.example` to `.env` to change URLs, the model or `MONGODB_URI`.
 
-4. The seven knowledge-base CSVs are already in `data\knowledge_base\`, with a starter
-   multiverse: 5 worlds, 14 characters (including 3 alternate selves), 9 genres and
-   4 formats, 8 themes, 18 continuity rules, 12 story ideas and 13 story-planning
-   elements. Edit them freely; `config\kb_schema.yaml` already matches their columns.
-   If you add or rename a column used for IDs, links or selection, update that file too.
-   Every other column is passed to the model as-is.
-
-5. Check and import:
+4. Set up the database and check everything:
 
    ```powershell
-   mvgen init
-   mvgen kb check
-   mvgen kb import
-   mvgen doctor
+   mvgen init      # folders, MongoDB indexes, built-in genres/themes/ideas/planner/rules
+   mvgen doctor    # MongoDB, Ollama, FFmpeg, ComfyUI nodes and model files
    ```
+
+The database starts with no worlds or characters. The first story creates them.
 
 ## Making a story
 $env:Path += ";C:\Users\Prity\AppData\Local\Microsoft\WinGet\Links"
-Ollama, ComfyUI and FFmpeg must be set up first ([docs/COMFYUI_SETUP.md](docs/COMFYUI_SETUP.md));
+Ollama, ComfyUI and FFmpeg must be set up first ([docs/COMFYUI_SETUP.md](docs/COMFYUI_SETUP.md)); 
 `mvgen doctor` checks all three.
 
 ```powershell
-mvgen story new                    # story -> screenplay -> continuity check, then waits
-mvgen story approve STORY_0001     # approve the screenplay
-mvgen story run STORY_0001         # shot plan + character portraits, then waits
-mvgen story approve STORY_0001     # approve the character designs
-mvgen story run STORY_0001         # keyframes, clips, assembly, then waits
-mvgen story approve STORY_0001     # approve the episode
-mvgen story status STORY_0001
+mvgen story new                    # world, premise, plan, cast, screenplay, continuity check; then waits
+mvgen story export STORY_0001      # writes the story's JSON/MD to data\exports\STORY_0001\ to read
+mvgen story approve STORY_0001     # 1. approve the screenplay
+mvgen story run STORY_0001         # world + character design images; then waits
+mvgen story approve STORY_0001     # 2. approve the designs (look in assets_library\)
+mvgen story run STORY_0001         # voices, lines, shots, keyframes, clips, music, assembly; then waits
+mvgen story approve STORY_0001     # 3. approve the episode
+mvgen story run STORY_0001         # publish: new world/characters and events become canon
 ```
 
-There are three approval points: the screenplay, the character designs and the
-finished episode. Turn any of them off under `approvals:` in `config\settings.yaml`.
+`mvgen story status STORY_0001` shows each stage. `mvgen story list` lists stories.
 
-Everything for a story is in `stories\STORY_0001\`:
+### What a story creates
 
-| File | Stage |
-|---|---|
-| `selection.json` | World, genre, theme, format, starting idea (chosen in Python, seeded) |
-| `premise.md` | Premise |
-| `plan.json` | Story plan; new characters get provisional IDs `NEW_01`, `NEW_02` |
-| `scene_list.json` | Scene outline |
-| `scenes\SCENE_###.md` / `.json` | Each scene as prose, then as structured data |
-| `screenplay.json` | All scenes |
-| `continuity_report.json` | Errors, warnings and notes |
-| `cast.json`, `kb_changes.json` | Characters with their look; proposed new characters for the canon |
-| `line_timings.json` | Estimated length of each line (real voice timing comes with TTS) |
-| `shots.json` | Shots per scene, durations, and which are animated or still |
-| `assets\characters\<ID>\reference.png` | Character portraits |
-| `assets\keyframes\<SHOT>.png` | First frame of each shot |
-| `videos\shots\<SHOT>.mp4` | Animated clips |
-| `final\episode.mp4`, `final\subtitles.srt` | The episode (720p, 24 fps, H.264, AAC, subtitle track) |
-| `final_report.json` | Duration check and any shots that fell back to stills |
-| `approvals.json` | What you approved, tied to the exact content |
+**World** (only if the story's world doesn't exist yet), saved in the `worlds` collection
+with `world_id, name, description, era, current_year, calendar, technology, magic, rules,
+forbidden_terms, key_locations, visual_style, allowed_genres, weight, star_system,
+main_species, other_species, image_location, images`, plus `canon_status` and
+`created_by_story`. Images in `assets_library\worlds\<WORLD_ID>\`:
 
-To keep a character's approved portrait for future stories, copy it to
-`assets_library\characters\<ID>\reference.png`; existing characters reuse it from there.
+- `view_1_star_system.png` (its stars and planets), `view_2_planet.png` (the home world from orbit),
+  `view_3_surface.png` (a landscape; this is the world's style image)
+- `species_<name>.png` for the main intelligent species and each other species
+
+**Characters** (only those not already in MongoDB; checked by ID, then by name inside the world),
+saved in `characters` with `character_id, name, world_id, original_id, status, role, species,
+birth_year, appearance, clothing, outfits, personality, voice, relationships, history,
+first_story, timeline_position, image_location, images, voice_reference`.
+Images in `assets_library\characters\<CHAR_ID>\`: `front, side, portrait_face,
+portrait_full_body, outfit_1 … outfit_5` and `voice_reference.flac`.
+
+New worlds and characters are **drafts** until you approve the episode. Rejecting the
+story's world or cast stage deletes its drafts.
+
+**Story records** in the `artifacts` collection (one document per file, with `story_id`
+and `name`): `selection.json, world.json, premise.md, plan.json, cast.json, scene_list.json,
+scenes/SCENE_###.md/.json, screenplay.json, continuity_report.json, world_design.json,
+character_design.json, voices.json, line_timings.json, shots.json, clips.json, music.json,
+final_report.json, approvals.json, kb_changes.json`. `stage_runs` tracks each stage.
+
+**Media** in `stories\STORY_0001\`: `assets\keyframes\`, `videos\shots\`,
+`audio\dialogue\`, `audio\music\`, and `final\episode.mp4` with `final\subtitles.srt`.
+
+### Subtitles and audio
+
+- Every line is spoken with the character's own designed voice (Qwen3-TTS); narration uses the narrator voice.
+- Subtitles are timed from the real audio, cleaned of stage directions, never overlap,
+  and are at most two lines. They're **burned into the picture** by default, so every
+  player shows them. `export.subtitles: soft` gives a selectable track instead.
+- Music is one instrumental track per scene (ACE-Step 1.5), mixed under the dialogue.
 
 ### Resume, edits and redo
 
-- If a run fails (Ollama crash, bad output), run `mvgen story run STORY_0001`. Finished
-  stages and finished scenes are reused.
-- You can edit any output by hand, including `shots.json` (for example, switch a shot's `mode` between `video` and `still`). The next `story run` re-runs only the stages after it.
-  Editing a prompt in `prompts\` re-runs the stages that use it.
+- If a run fails, run `mvgen story run STORY_0001` again. Finished stages, images, clips
+  and audio files are reused.
+- To edit a story file: `mvgen story export STORY_0001`, edit the file in
+  `data\exports\STORY_0001\`, then `mvgen story put STORY_0001 plan.json data\exports\STORY_0001\plan.json`.
+  The next `story run` re-runs only the stages after it.
+- To redo an image, delete it from its folder and run again before approving.
 - `mvgen story reject STORY_0001 --stage plan` clears the plan and everything after it.
 - An approval is void if the approved content changes afterwards.
 
+## Knowledge base commands
+
+```powershell
+mvgen kb worlds                    # worlds (canon and draft) and their image folders
+mvgen kb characters --world WORLD_0001
+mvgen kb show CHAR_0001            # everything stored for one world or character
+mvgen kb export                    # every collection to data\exports\kb\*.json
+mvgen kb seed --force              # reload the built-in genres/themes/ideas/rules
+```
+
+Edit genres, themes, ideas and global rules in MongoDB (for example with Compass) or in
+`src\mvgen\seed\seed.json` followed by `mvgen kb seed --force`.
+
 ## Continuity rules
 
-`Continuity_Rules.csv` rows with one of these `rule_type` values are checked in Python:
+Checked in Python on every screenplay:
 
-| rule_type | subject | value | Meaning |
-|---|---|---|---|
-| `world_forbids` | world ID | term | The term may not appear in scenes set in that world |
-| `character_dead` | character ID | | The character may not appear |
-| `character_world_locked` | character ID | world ID | The character may not appear in other worlds |
-| `requires_crossing` | character ID or `*` | | Appearing outside the home world needs a `travel` event |
+- Every character is in the cast; every speaker is in the scene.
+- Dead characters (status `dead` or a `death` event) don't appear.
+- A world's `forbidden_terms` don't appear in its scenes.
+- Characters with `world_locked: true` never leave their world.
+- With the global `requires_crossing` rule, a character outside their home world needs
+  a `travel` event, or must be an alternate version native to this world.
+- First-milestone limits (3 scenes, 2 characters, 6 lines per scene).
 
-Rows with any other or empty `rule_type` are guidance: the model reviews the screenplay
-against them and its notes appear as warnings. Characters with status `dead` and `death`
-events in the database are also enforced.
-
-The approval is refused while the report has errors; `--force` overrides it.
-
-## Settings
-
-`config\settings.yaml` holds models, context size, temperatures, first-milestone limits
-(3 scenes, 2 characters, 6 lines per scene) and approval gates. `.env` overrides URLs and
-the model name.
-
-If Ollama rejects requests with an error about `think`, set `send_think_flag: false`.
+Guidance rules and each world's own `rules` are reviewed by the model; its notes appear
+as warnings. Approval is refused while the report has errors; `--force` overrides it.
 
 ## Tests
 
@@ -126,9 +143,5 @@ If Ollama rejects requests with an error about `think`, set `send_think_flag: fa
 pytest
 ```
 
-The tests use a fake model, so Ollama doesn't need to be running.
-
-## What's next
-
-- Voices (TTS) and music. Episodes currently have a silent audio track and subtitles.
-- Applying each approved story's `kb_changes.json` to the database (permanent IDs for new characters, events).
+The tests use an in-memory MongoDB and fake Ollama/ComfyUI, and run a full story to a
+finished episode with real FFmpeg. Nothing needs to be running.

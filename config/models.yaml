@@ -22,5 +22,12 @@ image:
   ip-adapter-plus_sdxl_vit-h.safetensors:
     license: Apache-2.0 (check the model card)
     commercial_ok: true
-tts: {}
-music: {}
+tts:
+  qwen3-tts-12hz-1.7b:
+    license: Apache-2.0
+    commercial_ok: true
+
+music:
+  ace_step_1.5_turbo_aio.safetensors:
+    license: MIT
+    commercial_ok: true

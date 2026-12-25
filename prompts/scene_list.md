@@ -8,7 +8,9 @@ $plan
 Cast (use only these character IDs):
 $cast
 
+Key locations of this world: $locations
+
 Rules:
 - scene_id values are SCENE_001, SCENE_002, ... in order.
-- Each scene has one location and a clear purpose in the story.
+- Each scene has one location (prefer a key location) and a clear purpose in the story.
 - Keep each scene to one or two characters.

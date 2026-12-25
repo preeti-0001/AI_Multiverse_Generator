@@ -11,7 +11,10 @@ def test_env_overrides_yaml(project, monkeypatch):
 
 def test_paths_resolve_under_root(project):
     s = load_settings(project)
-    assert s.db_path == project / "data" / "database" / "multiverse.db"
+    assert s.path("library") == project / "assets_library"
+    assert s.story_dir("STORY_0001") == project / "stories" / "STORY_0001"
+    assert s.mongo.uri.startswith("mongomock://")  # MONGODB_URI from the environment wins
+    assert s.mongo.database == "multiverse"
 
 
 def test_dotenv_file_is_read(project, monkeypatch):

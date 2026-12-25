@@ -1,14 +1,14 @@
-# AI Multiverse Video Generator — Design (v2)
+# AI Multiverse Video Generator — Design (v3)
 
 > A locally runnable AI storytelling and video production system that creates
 > interconnected stories, characters, environments, dialogue and complete video
 > episodes while keeping continuity across a shared multiverse.
 
-This version folds in the fixes from the plan review. The main changes from v1:
+v3 moves the knowledge base and every story file to MongoDB, creates worlds and characters on demand with design sheets, gives each world one art style, and adds voices, music and burned-in subtitles. The changes from the original plan:
 
 | Area | v1 | v2 |
 |---|---|---|
-| Source of truth | 7 CSVs "canonical", plus SQLite, plus a per-story tracker | **SQLite is canonical.** CSVs are seed and export files. Stories propose a change set; one updater applies it after approval. |
+| Source of truth | 7 CSVs "canonical", plus a per-story tracker | **MongoDB is canonical** for the knowledge base and every story file. Worlds and characters are created by stories as drafts and become canon when the episode is approved. |
 | Story selection | LLM picks world, genre, theme | **Python** picks by weighted random, avoiding recent combinations |
 | Screenplay | One long LLM call, 8K context | Premise → plan → scene list → **one scene per call**, free text then structured extraction |
 | JSON | Validate after the fact | **Ollama structured outputs** (schema from Pydantic), thinking off, retry once with the error |
@@ -30,100 +30,110 @@ This version folds in the fixes from the plan review. The main changes from v1:
 | App Python | 3.13 in its own venv |
 | ComfyUI | Separate install with its own embedded Python (portable build ships 3.13). Never install app packages into it. |
 | LLM runtime | Ollama, default model `qwen3:4b-instruct-2507` (non-thinking). Model is a config value; try 8B/14B quants since the LLM never shares the GPU with ComfyUI. |
-| Database | SQLite (stdlib `sqlite3`, no ORM) |
-| External tools | FFmpeg on PATH (assembly, Phase 7) |
+| Database | MongoDB Community (local service), `pymongo` |
+| External tools | FFmpeg on PATH |
 
 Two separate environments, pinned versions. Record the ComfyUI commit and each
 custom node's commit next to the workflows.
 
 ---
 
-## 2. Knowledge base
+## 2. Knowledge base (MongoDB)
 
 ### 2.1 Storage
 
-- `data/knowledge_base/*.csv` — the seven seed files you maintain by hand.
-- `data/database/multiverse.db` — canonical store after import.
-- `data/exports/*.csv` — read-only exports regenerated after every approved change.
+MongoDB is the single source of truth for text and structured data. Files on disk
+are only images, audio and video.
 
-`Genres_&_Formats.csv` is accepted under that name, but `Genres_and_Formats.csv`
-is preferred (no `&` in paths).
-
-### 2.2 Import and checks
-
-`config/kb_schema.yaml` maps each CSV to its ID column, name column and any
-reference columns (e.g. `Character_Tracker.world_id → Worlds.world_id`). The
-importer:
-
-1. Reads each CSV as UTF-8 (falls back to UTF-8-SIG / cp1252 and reports it).
-2. Checks: file present, ID column present, IDs non-empty and unique, references resolve.
-3. Writes each row into `kb_records` (table, id, name, JSON of all columns), so the
-   app works with whatever columns your CSVs have.
-4. Refuses to import over an existing database unless `--force` is given, so
-   approved story changes are never wiped by accident.
-
-### 2.3 Schema (canonical tables)
-
-| Table | Holds |
+| Collection | Holds |
 |---|---|
-| `kb_records` | Every seed row: `table_name`, `record_id`, `name`, `data` (JSON) |
-| `characters` | Character ID, name, world, `original_id` (alternate selves), status, profile JSON |
-| `relationships` | `from_id`, `to_id`, type, since story |
-| `events` | Ledger: story, world, in-world order, character, kind (`death`, `injury`, `travel`, `reveal`…), detail |
-| `stories` | Story ID, selection, status, created/approved timestamps |
-| `stage_runs` | Story, stage, status, input hash, output path, error, attempts, timestamps |
-| `kb_changes` | Proposed change sets per story and whether they were applied |
+| `worlds` | One document per world (fields below), `canon_status` draft/canon, `created_by_story`, `images` |
+| `characters` | One document per character (fields below), `voice_reference` |
+| `genres` (`kind`: genre or format), `themes`, `start_ideas`, `story_planner`, `rules` | Built-in seed data (`src/mvgen/seed/seed.json`), editable |
+| `events` | Lasting facts per story: death, injury, travel, reveal, meeting, gain, loss |
+| `stories` | One per story: seed, status, world, genre, theme, title |
+| `artifacts` | Every story file (`plan.json`, `screenplay.json`, `premise.md`, …) as `{story_id, name, content, hash}` |
+| `stage_runs` | Stage status, input hash, attempts, errors |
+| `counters`, `meta` | ID sequences; narrator voice; seed marker |
 
-### 2.4 Rules
+Image folders: `assets_library/worlds/<WORLD_ID>/`, `assets_library/characters/<CHAR_ID>/`,
+`assets_library/narrator/`. Per-story media: `stories/<STORY_ID>/`.
 
-1. Seed CSVs are never overwritten by the app.
-2. New characters get IDs from the ID generator (`CHAR_0001` style, never reused).
-3. Alternate versions set `original_id`.
-4. Each story writes `kb_changes.json`. Nothing reaches the canonical tables until
-   `approve` applies it in a single transaction.
+### 2.2 Worlds: check, then create
+
+1. Python decides whether the story uses an existing canon world (weighted, avoiding
+   recent ones) or asks for a new one (`story.new_world_chance`; always new while no
+   canon world exists).
+2. The model proposes a world (`WorldChoice`). It is looked up by ID, then by name. If it
+   exists, it is reused.
+3. Otherwise the model designs it (`WorldDesign`): description, era, current year and
+   calendar, technology, magic, rules, forbidden terms, 2–6 key locations, **one visual
+   style**, allowed genres, star system (stars, planets, the one home world and its
+   moons), the main intelligent species, and 1–4 other species (status: dominant,
+   common, rare, rumoured or extinct). Saved as a draft.
+4. The `world_design` stage renders three views (star system, home planet from orbit,
+   surface) and one image per species. The surface view becomes the world's style image.
+
+### 2.3 Characters: check, then create
+
+The plan names 1–2 characters. Each is looked up by ID, then by name inside the world.
+Missing ones are designed by the model (`CharacterDesign`: species, birth year, appearance,
+clothing, 5 outfits, personality, voice, relationships, history, timeline position) and
+saved as drafts with `original_id` for alternate selves. The `character_design` stage
+renders front, side, face portrait, full-body portrait and the 5 outfits; every view
+after the front uses the front image as an IP-Adapter reference.
+
+### 2.4 Draft and canon
+
+New worlds and characters are drafts owned by their story. Other stories can't see them.
+Rejecting the world or cast stage deletes them. Publishing (after the episode is
+approved) makes them canon, records the story's events, and marks deaths.
 
 ### 2.5 Continuity rules
 
-`Continuity_Rules.csv` may contain two kinds of rows:
-
-- **Machine-checkable** rows with `rule_type`, `subject`, `value` columns. Supported types:
-  `character_dead` (subject may not appear), `world_forbids` (term may not appear in
-  scenes set in that world), `character_world_locked` (character may not appear in
-  other worlds), `requires_crossing` (cross-world appearances need a recorded crossing event).
-- **Guidance** rows (anything else): passed to the LLM as soft checks; results are warnings.
+Hard checks in Python: cast membership, speakers, dead characters, world-locked
+characters, forbidden terms per world, `requires_crossing` (travel events), and
+milestone limits. Guidance rules (global and per world) go to the model, whose notes
+are warnings.
 
 ---
 
 ## 3. Pipeline
 
-Every story is a job with a story ID. Each stage writes its output file to
-`stories/<STORY_ID>/` and a row in `stage_runs` with the hash of its inputs. A
-stage is skipped when its output exists and the input hash is unchanged, which
-gives resume and caching in one mechanism.
-
 | # | Stage | Engine | Output |
 |---|---|---|---|
-| 1 | Load and check KB | Python | — |
-| 2 | Select world / genre / theme / format | Python (weighted random) | `selection.json` |
-| 3 | Premise | LLM (free text) | `premise.md` |
-| 4 | Plan | LLM (structured) | `plan.json` |
-| 5 | Scene list | LLM (structured) | `scene_list.json` |
-| 6 | Screenplay, one scene per call | LLM (free text → structured) | `scenes/SCENE_###.md`, `screenplay.json` |
-| 7 | Continuity check | Python hard rules + LLM soft notes | `continuity_report.json` |
-| — | **Approval gate 1** (plan + screenplay) | You | `approvals.json` |
-| 8 | Resolve characters, locations, props | Python + LLM | `cast.json`, `kb_changes.json` |
-| 9 | Dialogue and narration TTS | ComfyUI | `audio/lines/*.wav`, `line_timings.json` |
-| 10 | Shot planning (durations from audio) | LLM + Python | `shots.json` |
-| 11 | Reference sheets, environments, props (new assets only) | ComfyUI | `assets/...` |
-| — | **Approval gate 2** (designs) | You | |
-| 12 | Keyframes, then image-to-video per shot (pan/zoom fallback) | ComfyUI | `videos/shots/*.mp4` |
-| 13 | Music and effects cues | ComfyUI | `audio/music`, `audio/effects` |
-| 14 | Assembly: concat, mix, subtitles, upscale, encode | Python + FFmpeg | `final/episode.mp4` |
-| 15 | Final checks (assets, durations, sync) | Python | `final_report.json` |
-| — | **Approval gate 3** (episode) | You | |
-| 16 | Apply KB change set, re-export CSVs | Python | DB + `data/exports/` |
+| 1 | selection | Python | `selection.json` |
+| 2 | world (check or create) | LLM | `world.json`, world document |
+| 3 | premise | LLM | `premise.md` |
+| 4 | plan | LLM | `plan.json` |
+| 5 | cast (check or create) | LLM | `cast.json`, character documents |
+| 6 | scene list | LLM | `scene_list.json` |
+| 7 | screenplay (one scene per call) | LLM | `scenes/*`, `screenplay.json` |
+| 8 | continuity → **gate: screenplay** | Python + LLM | `continuity_report.json` |
+| 9 | world design | ComfyUI | world images, `world_design.json` |
+| 10 | character design → **gate: designs** | ComfyUI | character images, `character_design.json` |
+| 11 | voices | ComfyUI (Qwen3-TTS) | `voice_reference.flac` per character, `voices.json` |
+| 12 | dialogue audio | ComfyUI (Qwen3-TTS) | one file per line, `line_timings.json` |
+| 13 | shots | LLM | `shots.json` (shot length fits the real line lengths) |
+| 14 | keyframes | ComfyUI (SDXL + IP-Adapter) | `assets/keyframes/*.png` at 1280×704 |
+| 15 | clips | ComfyUI (Wan 2.2 5B) | `videos/shots/*.mp4`, `clips.json` |
+| 16 | music | ComfyUI (ACE-Step 1.5) | `audio/music/*.flac`, `music.json` |
+| 17 | assemble → **gate: episode** | FFmpeg | `final/episode.mp4`, `subtitles.srt`, `final_report.json` |
+| 18 | publish | LLM + Python | events, drafts → canon, `kb_changes.json` |
 
-Approval gates are a per-gate setting in `config/settings.yaml`, on by default.
+A stage re-runs only when its input hash changes (code version, prompts, settings,
+workflow files, upstream artifacts and media files).
+
+**Consistency measures.** One art style per world (style text, style image through
+IP-Adapter style transfer, optional per-world checkpoint). Characters keep their look
+through their front image. Video runs at Wan 2.2 5B's native 1280×704 with tiled VAE
+decoding, calm motion prompts and a negative prompt against morphing; clips stretched
+to fit a shot are frame-interpolated.
+
+**Audio and subtitles.** Lines are spoken with each character's own cloned voice; the
+mix places each line at its shot offset with music underneath, then a limiter.
+Subtitles use the real line timings, are cleaned of stage directions, never overlap,
+wrap to two lines, and are burned in by default.
 
 ### 3.1 LLM calls
 
@@ -132,7 +142,7 @@ Approval gates are a per-gate setting in `config/settings.yaml`, on by default.
   the stage fails with the raw output saved.
 - Creative calls (premise, scene prose) are free text at temperature ~0.8, streamed.
 - Prompts include only the KB rows relevant to the story (selected world, its
-  characters, rules for them), never whole CSVs.
+  characters, rules for them), never whole collections.
 - `num_ctx` defaults to 16384. The client estimates prompt size and refuses to send a
   prompt that would be silently truncated.
 
@@ -156,10 +166,9 @@ One process-wide guard owns the GPU:
 
 ## 4. Configuration
 
-- `.env` — machine-specific paths and URLs only (never committed).
+- `.env` — machine-specific URLs (Ollama, ComfyUI, `MONGODB_URI`), never committed.
 - `config/settings.yaml` — everything else: models, temperatures, context size,
   approval gates, selection weights, milestone limits.
-- `config/kb_schema.yaml` — CSV column mapping.
 - `config/models.yaml` — every media model with `license` and `commercial_ok`.
   With `publishable: true`, the pipeline refuses non-commercial models.
 
@@ -170,15 +179,16 @@ All three load into one Pydantic settings object. Environment variables override
 ## 5. CLI
 
 ```
-mvgen init                      # create folders and database
-mvgen kb import [--force]       # seed SQLite from the CSVs
-mvgen kb check                  # validate CSVs without importing
-mvgen kb export                 # write data/exports/*.csv
+mvgen init                      # folders, MongoDB indexes, seed data
+mvgen doctor                    # MongoDB, Ollama, FFmpeg, ComfyUI nodes and models
+mvgen kb worlds | characters [--world ID] | show ID | export | seed [--force]
 mvgen story new [--seed N]      # create a story and run stages up to the first gate
 mvgen story run STORY_ID        # resume from the last completed stage
-mvgen story status STORY_ID
-mvgen story approve STORY_ID    # pass the current gate
-mvgen story reject STORY_ID --stage plan   # clear a stage and its dependants
+mvgen story status | list | export STORY_ID
+mvgen story show STORY_ID plan.json
+mvgen story put STORY_ID plan.json FILE    # replace a story file; later stages re-run
+mvgen story approve STORY_ID [--force]     # pass the current gate
+mvgen story reject STORY_ID --stage plan   # clear a stage and its dependants (deletes its drafts)
 ```
 
 ---
@@ -190,32 +200,27 @@ mvgen story reject STORY_ID --stage plan   # clear a stage and its dependants
 | Length | 60–90 seconds, 3 scenes |
 | Cast | 1 world, 1–2 characters, 1 character per shot |
 | Speech | Narration + off-screen / over-the-shoulder dialogue, no lip-sync |
-| Video | 480p, 16 fps, 2–4 s clips, upscaled to 720p/24 fps at export |
-| Models | One image, one video, one TTS engine, pinned |
+| Video | 1280×704, 24 fps, ~2 s clips (Wan 2.2 5B native size), 720p export |
+| Models | SDXL + IP-Adapter, Wan 2.2 5B, Qwen3-TTS, ACE-Step 1.5 |
 | Done when | A story re-runs and resumes from any stage without regenerating approved assets |
 
 ## 7. Roadmap
 
-**Status (Dec 2026):** stages 1–7, shot planning, references, keyframes, image-to-video
-clips and FFmpeg assembly are built. Dialogue timing is estimated from word count until
-TTS exists; episodes have subtitles and a silent audio track. Applying `kb_changes.json`
-to the canon is not built yet.
+**Status (Dec 2026):** the whole pipeline is built: MongoDB knowledge base, world and
+character creation with design sheets, one art style per world, voices, music,
+keyframes, clips, assembly with burned-in subtitles, and publishing to canon.
 
-1. **Foundation** (this code): config, KB import/check, SQLite, Ollama client,
-   stages 1–7, gate 1, resume. Deliverable: an approved, continuity-checked screenplay.
-2. **Cast and change sets:** stage 8, `approve` applying `kb_changes.json`, CSV export.
-3. **ComfyUI client + one image workflow** (references, environments, keyframes).
-4. **TTS** with per-character reference voice clips; line timings.
-5. **Assembly with FFmpeg:** a slideshow episode from stills, pan/zoom and audio.
-6. **Image-to-video** per shot, replacing stills where it works.
-7. **Music/effects, subtitles, upscale and interpolation.**
-8. **Automation:** queues, recent-combination avoidance, dashboard.
+Next:
+1. Tune on the real machine: IP-Adapter weights, clip timing per GPU minute, voice quality.
+2. Lip-sync for on-screen lines.
+3. Upscaling and frame interpolation for smoother motion.
+4. Automation: queue several stories, dashboard.
 
 Track minutes of usable video per GPU hour and re-roll rate per shot type from stage 6 on.
 
 ## 8. Licensing
 
 Every model carries a licence entry. Wan 2.2 is Apache 2.0; LTX-2 uses a
-conditional community licence; some TTS weights and image models (e.g. FLUX.1-dev)
-are non-commercial. Only clone voices you own or have rights to. Disclose
+conditional community licence; Qwen3-TTS is Apache 2.0 and
+ACE-Step 1.5 is MIT; some image models (e.g. FLUX.1-dev) are non-commercial. Only clone voices you own or have rights to. Disclose
 realistic synthetic content where a platform requires it.

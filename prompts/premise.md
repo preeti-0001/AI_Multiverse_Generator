@@ -4,8 +4,9 @@ Never contradict a rule, a character's status or a recorded event.
 ---user---
 Write the premise for a new short episode (about $target_seconds seconds on screen).
 
-Selected world, genre, theme and format:
-$selection
+$world
+
+$genre_theme
 
 Starting idea (optional inspiration):
 $start_idea

@@ -1,0 +1,131 @@
+{
+  "1": {
+    "class_type": "CheckpointLoaderSimple",
+    "_meta": {
+      "title": "Music Model"
+    },
+    "inputs": {
+      "ckpt_name": "ace_step_1.5_turbo_aio.safetensors"
+    }
+  },
+  "2": {
+    "class_type": "ModelSamplingAuraFlow",
+    "_meta": {
+      "title": "Shift"
+    },
+    "inputs": {
+      "shift": 3.0,
+      "model": [
+        "1",
+        0
+      ]
+    }
+  },
+  "3": {
+    "class_type": "TextEncodeAceStepAudio1.5",
+    "_meta": {
+      "title": "Music Prompt"
+    },
+    "inputs": {
+      "clip": [
+        "1",
+        1
+      ],
+      "tags": "",
+      "lyrics": "[Instrumental]",
+      "seed": 0,
+      "bpm": 90,
+      "duration": 30.0,
+      "timesignature": "4",
+      "language": "en",
+      "keyscale": "D minor",
+      "generate_audio_codes": true,
+      "cfg_scale": 2.0,
+      "temperature": 0.85,
+      "top_p": 0.9,
+      "top_k": 0,
+      "min_p": 0.0
+    }
+  },
+  "4": {
+    "class_type": "ConditioningZeroOut",
+    "_meta": {
+      "title": "Negative"
+    },
+    "inputs": {
+      "conditioning": [
+        "3",
+        0
+      ]
+    }
+  },
+  "5": {
+    "class_type": "EmptyAceStep1.5LatentAudio",
+    "_meta": {
+      "title": "Music Length"
+    },
+    "inputs": {
+      "seconds": 30.0,
+      "batch_size": 1
+    }
+  },
+  "6": {
+    "class_type": "KSampler",
+    "_meta": {
+      "title": "Sampler"
+    },
+    "inputs": {
+      "seed": 0,
+      "steps": 8,
+      "cfg": 1.0,
+      "sampler_name": "euler",
+      "scheduler": "simple",
+      "denoise": 1.0,
+      "model": [
+        "2",
+        0
+      ],
+      "positive": [
+        "3",
+        0
+      ],
+      "negative": [
+        "4",
+        0
+      ],
+      "latent_image": [
+        "5",
+        0
+      ]
+    }
+  },
+  "7": {
+    "class_type": "VAEDecodeAudio",
+    "_meta": {
+      "title": "Decode"
+    },
+    "inputs": {
+      "samples": [
+        "6",
+        0
+      ],
+      "vae": [
+        "1",
+        2
+      ]
+    }
+  },
+  "8": {
+    "class_type": "SaveAudio",
+    "_meta": {
+      "title": "Save Audio"
+    },
+    "inputs": {
+      "filename_prefix": "mvgen/music",
+      "audio": [
+        "7",
+        0
+      ]
+    }
+  }
+}

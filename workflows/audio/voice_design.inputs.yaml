@@ -1,0 +1,10 @@
+# Qwen3-TTS VoiceDesign: creates a character's voice from a description (ComfyUI-QwenTTS).
+# Logical input -> node title and input name in the API-format JSON next to this file.
+inputs:
+  text: {node: Voice Design, input: text}
+  instruct: {node: Voice Design, input: instruct}
+  model_size: {node: Voice Design, input: model_size}
+  language: {node: Voice Design, input: language}
+  seed: {node: Voice Design, input: seed}
+  prefix: {node: Save Audio, input: filename_prefix}
+required: [text, instruct]

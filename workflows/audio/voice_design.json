@@ -1,0 +1,29 @@
+{
+  "1": {
+    "class_type": "AILab_Qwen3TTSVoiceDesign",
+    "_meta": {
+      "title": "Voice Design"
+    },
+    "inputs": {
+      "text": "",
+      "instruct": "",
+      "model_size": "1.7B",
+      "language": "English",
+      "unload_models": true,
+      "seed": 0
+    }
+  },
+  "2": {
+    "class_type": "SaveAudio",
+    "_meta": {
+      "title": "Save Audio"
+    },
+    "inputs": {
+      "filename_prefix": "mvgen/voice",
+      "audio": [
+        "1",
+        0
+      ]
+    }
+  }
+}

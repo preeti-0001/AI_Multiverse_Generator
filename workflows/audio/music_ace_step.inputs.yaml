@@ -1,0 +1,14 @@
+# ACE-Step 1.5 turbo: instrumental background music (ComfyUI core nodes).
+# Logical input -> node title and input name in the API-format JSON next to this file.
+inputs:
+  checkpoint: {node: Music Model, input: ckpt_name}
+  tags: {node: Music Prompt, input: tags}
+  lyrics: {node: Music Prompt, input: lyrics}
+  bpm: {node: Music Prompt, input: bpm}
+  keyscale: {node: Music Prompt, input: keyscale}
+  prompt_duration: {node: Music Prompt, input: duration}
+  prompt_seed: {node: Music Prompt, input: seed}
+  seconds: {node: Music Length, input: seconds}
+  seed: {node: Sampler, input: seed}
+  prefix: {node: Save Audio, input: filename_prefix}
+required: [tags, seconds, prompt_duration, seed, prompt_seed]

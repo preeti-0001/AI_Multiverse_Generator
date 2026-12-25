@@ -9,7 +9,9 @@ Rules:
 - scene_id must be $scene_id.
 - character_ids lists everyone present in the scene, using IDs from the cast.
 - Each dialogue line's character_id is the speaker's ID, or NARRATOR for narration.
+- text holds only the words spoken aloud: no speaker names, no stage directions, no parentheses.
 - on_screen is false for narration, off-screen speech, or a speaker seen from behind.
+- music describes the background music: mood, tempo and instruments.
 - At most $max_lines dialogue lines.
 
 Scene:

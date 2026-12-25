@@ -1,0 +1,11 @@
+# Qwen3-TTS VoiceClone: speaks a line in a character's saved voice (ComfyUI-QwenTTS).
+# Logical input -> node title and input name in the API-format JSON next to this file.
+inputs:
+  reference_audio: {node: Reference Audio, input: audio}
+  reference_text: {node: Voice Clone, input: reference_text}
+  text: {node: Voice Clone, input: target_text}
+  model_size: {node: Voice Clone, input: model_size}
+  language: {node: Voice Clone, input: language}
+  seed: {node: Voice Clone, input: seed}
+  prefix: {node: Save Audio, input: filename_prefix}
+required: [reference_audio, reference_text, text]

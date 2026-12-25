@@ -1,0 +1,18 @@
+# SDXL + IP-Adapter style transfer from the world's style image. Needs ComfyUI_IPAdapter_plus.
+# Logical input -> node title and input name in the API-format JSON next to this file.
+inputs:
+  checkpoint: {node: Checkpoint, input: ckpt_name}
+  positive: {node: Positive Prompt, input: text}
+  negative: {node: Negative Prompt, input: text}
+  width: {node: Image Size, input: width}
+  height: {node: Image Size, input: height}
+  seed: {node: Sampler, input: seed}
+  steps: {node: Sampler, input: steps}
+  cfg: {node: Sampler, input: cfg}
+  sampler: {node: Sampler, input: sampler_name}
+  scheduler: {node: Sampler, input: scheduler}
+  prefix: {node: Save, input: filename_prefix}
+  ipadapter_preset: {node: IPAdapter Loader, input: preset}
+  style_image: {node: Style Image, input: image}
+  style_weight: {node: Style Adapter, input: weight}
+required: [positive, seed, style_image]
