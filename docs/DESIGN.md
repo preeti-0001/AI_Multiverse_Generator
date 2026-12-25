@@ -1,4 +1,4 @@
-# AI Multiverse Video Generator — Design (v3)
+# AI Multiverse Video Generator — Design (v4)
 
 > A locally runnable AI storytelling and video production system that creates
 > interconnected stories, characters, environments, dialogue and complete video
@@ -17,6 +17,18 @@ v3 moves the knowledge base and every story file to MongoDB, creates worlds and 
 | Episode assembly | ComfyUI workflows | **Python + FFmpeg** on files. ComfyUI generates; it does not edit episodes |
 | GPU sharing | "One job at a time" rule | A **GPU guard** unloads Ollama before ComfyUI work and frees ComfyUI before LLM work |
 | First milestone | Full pipeline, 720p | 60–90 s, 3 scenes, 1–2 characters, 480p/16 fps upscaled at export, no lip-sync |
+
+
+### v4 changes
+
+| Area | v3 | v4 |
+|---|---|---|
+| Story style | Any | `story.mode: realistic` (default): grounded cause and effect, no unexplained magic, natural dialogue, photoreal image prompts. `stylized` keeps v3 behaviour. |
+| Consistency | Each prompt got its own slice of canon | A **story bible** (fixed facts, IDs, ages, looks, beats) repeated verbatim in every scene/shot/check prompt; scene beats and `ends_with`; each scene written from the previous scene's real ending; `script.md` in one fixed line-numbered format |
+| Faces | Front view as IP-Adapter reference | Per-character identity seed and fixed appearance text; face portrait for close/medium shots, front for wide; **locked** at the designs gate (store refuses look changes) |
+| Review | 3 gates, approve or reject | 5 gates (world, cast, screenplay, designs, episode) with checklists ([REVIEW_PROTOCOL.md](REVIEW_PROTOCOL.md)); approve / **revise with notes** / edit / reject; drafts revised in place; artifact history |
+| Speed | Every re-run called the LLM again; whole folders re-made | LLM reply cache; storyboard before any GPU work (fewer GPU swaps); ComfyUI jobs queued ahead; incremental media items by fingerprint; stat-based hashing; parallel FFmpeg segments; `draft`/`final` profiles |
+| Interfaces | CLI | CLI and **web interface** (`mvgen web`, FastAPI) over one service layer; background runs in one worker; a MongoDB lease keeps runs one at a time |
 
 ---
 

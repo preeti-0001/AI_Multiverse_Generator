@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% block title %}{{ character.name }} · Multiverse Studio{% endblock %}
+{% block body %}
+{% set c = character %}
+{% set ident = c.identity or {} %}
+<p class="crumbs"><a href="/">Worlds</a> / <a href="/worlds/{{ c.world_id }}">{{ world.name if world else c.world_id }}</a> / {{ c.character_id }}</p>
+<section class="hero">
+  <div>
+    <h1>{{ c.name }} <span class="pill {{ c.canon_status }}">{{ c.canon_status }}</span>
+      {% if ident.get('locked') %}<span class="pill locked">look locked</span>{% endif %}</h1>
+    <p class="muted">{{ c.character_id }} · {{ c.role }} · {{ c.species }} · born {{ c.birth_year }} · {{ c.status }}
+      {% if c.original_id %}· alternate of <a href="/characters/{{ c.original_id }}">{{ c.original_id }}</a>{% endif %}</p>
+  </div>
+  {% if ident.get('locked') %}
+  <form method="post" action="/characters/{{ c.character_id }}/unlock" onsubmit="return confirm('Unlock? New design images will show a different face.')">
+    <button>Unlock look</button>
+  </form>
+  {% endif %}
+</section>
+
+{% set imgs = c.images or {} %}
+<div class="gallery">
+  {% for key in ['portrait_face', 'front', 'side', 'portrait_full_body', 'outfit_1', 'outfit_2', 'outfit_3', 'outfit_4', 'outfit_5'] %}
+  {% if imgs.get(key) is present %}
+  <figure class="{% if key in (ident.get('refs') or {}) %}ref{% endif %}">
+    <a href="{{ imgs[key]|media }}"><img src="{{ imgs[key]|media }}" alt="{{ key }}" loading="lazy"></a>
+    <figcaption>{{ key }}{% if key in (ident.get('refs') or {}) %} · identity reference{% endif %}</figcaption>
+  </figure>
+  {% endif %}
+  {% endfor %}
+</div>
+{% if c.voice_reference and c.voice_reference.path is present %}
+<p>Voice: <audio controls preload="none" src="{{ c.voice_reference.path|media }}"></audio></p>
+{% endif %}
+
+<div class="cols">
+  <section>
+    <h2>Look (fixed)</h2>
+    <p>{{ c.appearance }}</p>
+    <p class="muted small">Everyday clothing: {{ c.clothing }}</p>
+    <h2>Outfits</h2>
+    <ul>{% for o in c.outfits or [] %}<li><strong>{{ o.name }}</strong>: {{ o.description }}</li>{% endfor %}</ul>
+  </section>
+  <section>
+    <h2>Person</h2>
+    <dl class="facts">
+      <dt>Personality</dt><dd>{{ c.personality }}</dd>
+      <dt>Voice</dt><dd>{{ c.voice }}</dd>
+      <dt>History</dt><dd>{{ c.history }}</dd>
+      <dt>Now</dt><dd>{{ c.timeline_position }}</dd>
+      <dt>Relationships</dt><dd>{% for r in c.relationships or [] %}<a href="/characters/{{ r.character_id }}">{{ r.character_id }}</a> ({{ r.kind }}) {% endfor %}</dd>
+    </dl>
+  </section>
+</div>
+
+<h2>Stories</h2>
+<table class="list">
+  {% for s in stories if s %}
+  <tr><td><a href="/stories/{{ s.story_id }}">{{ s.story_id }}</a></td><td>{{ s.title or '' }}</td><td><span class="pill {{ s.status }}">{{ s.status }}</span></td></tr>
+  {% else %}<tr><td class="empty">None yet.</td></tr>{% endfor %}
+</table>
+<h2>Events</h2>
+<ol class="timeline">
+  {% for e in events %}<li><span class="pill">{{ e.kind }}</span> {{ e.detail }} <span class="muted small"><a href="/stories/{{ e.story_id }}">{{ e.story_id }}</a></span></li>
+  {% else %}<li class="empty">No recorded events yet.</li>{% endfor %}
+</ol>
+{% endblock %}

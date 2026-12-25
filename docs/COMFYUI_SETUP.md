@@ -9,6 +9,7 @@ node and model file, and lists anything missing.
 | `workflows/images/image_plain` | The world's first view (it becomes the world's style image) | SDXL checkpoint |
 | `workflows/images/image_styled` | Every other world image, in the world's style | SDXL + ComfyUI_IPAdapter_plus |
 | `workflows/images/image_styled_character` | Character design sheets and keyframes with a character | SDXL + ComfyUI_IPAdapter_plus |
+| `workflows/images/image_styled_face` | The same, plus IP-Adapter FaceID on the character's face portrait (`image.use_faceid`) | SDXL + ComfyUI_IPAdapter_plus + insightface + FaceID model and LoRA |
 | `workflows/video/image_to_video_wan22_5b` | Animating a keyframe into a ~2 second clip | Wan 2.2 TI2V 5B (core nodes) |
 | `workflows/audio/voice_design` | One designed voice per character and the narrator | ComfyUI-QwenTTS |
 | `workflows/audio/voice_clone` | Every spoken line, in its character's voice | ComfyUI-QwenTTS |
@@ -79,6 +80,53 @@ Tuning, in `config/settings.yaml` under `image:`:
 The node pack's author put it in maintenance-only mode in April 2025. It still works
 with current ComfyUI. If it ever breaks, set `image.use_ipadapter: false`; the pipeline
 then relies on the style text alone, so pictures will vary more.
+
+### 3a. Face matching (IP-Adapter FaceID, recommended for realistic mode)
+
+IP-Adapter Plus copies a reference picture's overall look. FaceID goes further: insightface
+turns the character's approved face portrait into a face-identity embedding, and every later
+picture of that character (side view, outfits, every keyframe) is steered toward that exact
+face. The front view still steers body and clothing. It is on by default (`image.use_faceid`).
+
+**Licence:** the FaceID weights and insightface's face models are for non-commercial research
+use only. With `publishable: true` in `settings.yaml` the pipeline does not use FaceID.
+
+1. Install `insightface` and `onnxruntime` into **ComfyUI's own Python** (not the app's venv).
+   For the portable build, from the ComfyUI folder:
+
+   ```powershell
+   .\python_embeded\python.exe -m pip install onnxruntime insightface
+   ```
+
+   On Windows pip may try to compile insightface and fail without Visual C++ build tools.
+   If it does, install a prebuilt insightface wheel that matches ComfyUI's Python version
+   (see https://github.com/cubiq/ComfyUI_IPAdapter_plus/issues/162), then restart ComfyUI.
+2. Download these two files and save them under exactly these names:
+
+| Save as | Download |
+|---|---|
+| `ComfyUI\models\ipadapter\ip-adapter-faceid-plusv2_sdxl.bin` | https://huggingface.co/h94/IP-Adapter-FaceID/resolve/main/ip-adapter-faceid-plusv2_sdxl.bin |
+| `ComfyUI\models\loras\ip-adapter-faceid-plusv2_sdxl_lora.safetensors` | https://huggingface.co/h94/IP-Adapter-FaceID/resolve/main/ip-adapter-faceid-plusv2_sdxl_lora.safetensors |
+
+   The CLIP vision file from step 3 above is needed too. insightface's `buffalo_l` face model
+   is fetched by insightface on first use into `ComfyUI\models\insightface\`; if that download
+   fails, the first FaceID job reports it and you can place `buffalo_l` there by hand.
+3. `mvgen doctor` checks the node, the FaceID model, its LoRA and the CLIP vision file.
+   Only a real job proves insightface works: the first character design run is the test.
+
+Tuning, under `image:`:
+- `faceid_weight` (0.85): raise it if a face still drifts between shots; lower it if
+  expressions look frozen or every shot looks like the same photo.
+- `faceid_v2_weight` (1.0): how closely the face structure is copied (PLUS V2 only).
+- `faceid_provider` (CPU): where insightface runs. CPU is fast enough for one face per
+  image and keeps the 8 GB GPU free for SDXL.
+- `faceid_preset`: `FACEID PLUS V2` (default), `FACEID`, `FACEID PORTRAIT (style transfer)`
+  or `FACEID PORTRAIT UNNORM - SDXL only (strong)`; each needs its own model file (no LoRA for
+  the portrait presets).
+
+If FaceID gives trouble, set `image.use_faceid: false`; characters then use IP-Adapter Plus only.
+Changing it re-draws keyframes on the next run (their fingerprints change), but approved,
+locked design images are kept.
 
 ## 4. Video model (Wan 2.2 TI2V 5B)
 

@@ -23,6 +23,8 @@ llm:
   connect_timeout: 10
   read_timeout: 600
   chars_per_token: 3.5
+  keep_alive: 30m           # keep the model loaded between calls
+  cache: true               # identical prompts reuse the stored reply (reject a stage for a fresh one)
 
 comfyui:
   base_url: http://127.0.0.1:8188
@@ -33,12 +35,14 @@ comfyui:
   audio_timeout: 900
   restart_wait: 180
   job_retries: 1
+  queue_ahead: 3            # jobs queued ahead in ComfyUI, so the GPU never idles between jobs
 
 gpu:
   free_comfyui_before_llm: true
   unload_llm_before_comfyui: true
 
 story:
+  mode: realistic           # realistic: grounded cause-and-effect story, photoreal images. stylized: anything goes
   max_scenes: 3
   min_scenes: 2
   max_characters: 2
@@ -50,14 +54,18 @@ story:
   max_context_characters: 12
   max_context_events: 30
 
+# Human review gates (docs/REVIEW_PROTOCOL.md). At each one: approve, revise with notes, edit or reject.
 approvals:
-  screenplay: true          # after the continuity check
-  designs: true             # after world and character design images
+  world: true               # a newly designed world (reused canon worlds pass on their own)
+  cast: true                # newly designed characters (reused canon characters pass on their own)
+  screenplay: true          # script, continuity report and shot plan
+  designs: true             # world and character images; approving locks every character's face
   episode: true             # before the story's worlds, characters and events become canon
 
 # Images (SDXL). Every image in a world uses that world's art style:
 # its visual_style text plus its style image through IP-Adapter.
 image:
+  # For realistic mode a photoreal SDXL checkpoint (e.g. RealVisXL) gives far better faces than the base model.
   checkpoint: sd_xl_base_1.0.safetensors   # a world can override this with its own "checkpoint"
   style_suffix: "consistent art style, high detail, coherent lighting"
   negative: "text, watermark, logo, signature, blurry, deformed, extra fingers, extra limbs, bad anatomy, cropped, lowres, photo collage, split screen, multiple views"
@@ -73,6 +81,16 @@ image:
   style_weight: 0.6
   character_weight: 0.7
   use_ipadapter: true       # false = prompts only (weaker consistency)
+  # IP-Adapter FaceID on each character's approved face portrait: the strongest face matching.
+  # Needs insightface + the FaceID model and LoRA (docs/COMFYUI_SETUP.md). false = IP-Adapter Plus only.
+  use_faceid: true
+  faceid_preset: "FACEID PLUS V2"
+  faceid_weight: 0.85       # raise if faces still drift between shots; lower if expressions look frozen
+  faceid_v2_weight: 1.0
+  faceid_lora_strength: 0.6
+  faceid_provider: CPU      # where insightface runs; CPU keeps the GPU free
+  realistic_style: "photorealistic cinematic film still, live-action, natural light, realistic skin texture, 35mm lens, shallow depth of field"
+  realistic_negative: "cartoon, anime, illustration, painting, drawing, 3d render, cgi, plastic skin, doll"
 
 # Image-to-video: Wan 2.2 TI2V 5B at its native size, with tiled decoding for 8 GB.
 video:
@@ -130,5 +148,22 @@ export:
   preset: medium
   subtitles: burn           # burn (always visible), soft (selectable track) or none
   speaker_names: true
+  workers: 4                # shot segments encoded in parallel
+
+web:
+  host: 127.0.0.1
+  port: 8000
 
 publishable: false
+
+# Named overrides: `mvgen --profile draft story run ...` or MVGEN_PROFILE=draft.
+# draft: check the story and pictures fast (stills instead of video, fewer steps, no music).
+profiles:
+  draft:
+    video: {enabled: false}
+    image: {steps: 16}
+    audio: {music_enabled: false}
+    export: {preset: veryfast}
+  final:
+    image: {steps: 30}
+    export: {preset: slow, crf: 18}

@@ -135,10 +135,12 @@ class CharacterDesign(BaseModel):
 class SceneOutline(BaseModel):
     scene_id: str = Field(description="SCENE_001, SCENE_002, ...")
     title: str
+    beat: str = Field(description="The plan beat this scene shows: beginning, turning point, climax or ending")
     location: str
     time_of_day: str
     character_ids: list[str]
-    summary: str = Field(description="2-3 sentences: what happens")
+    summary: str = Field(description="2-3 sentences: what happens, and why (cause and effect)")
+    ends_with: str = Field(description="One sentence: the situation at the end, which the next scene starts from")
 
 
 class SceneList(BaseModel):
@@ -238,6 +240,17 @@ class ShotDraft(BaseModel):
 
 class ShotDraftList(BaseModel):
     shots: list[ShotDraft]
+
+
+class SceneShots(BaseModel):
+    scene_id: str
+    shots: list[ShotDraft]
+
+
+class ShotBoard(BaseModel):
+    """The storyboard written by the LLM before any GPU work. Durations are estimates;
+    the `shots` stage fits them to the recorded dialogue."""
+    scenes: list[SceneShots]
 
 
 class Shot(BaseModel):

@@ -85,3 +85,103 @@ def idea_text(store: Store, sel) -> str:
 
 def planner_text(store: Store) -> str:
     return "\n".join(f"- {r['name']}: {r['description']}" for r in store.reference("story_planner")) or "(none)"
+
+
+# ---- story mode ------------------------------------------------------------------
+
+REALISTIC_RULES = """Realistic mode. The story must be believable:
+- Every event has a visible cause; nothing is solved by luck, coincidence or a sudden new power.
+- People act on clear, human motives and react the way real people would (fear, doubt, hesitation).
+- Physics, time and distance are respected: nobody is in two places at once, travel takes time,
+  injuries and losses have lasting consequences.
+- Only the world's stated technology exists. No magic, spells, superpowers or monsters unless the
+  world's description says they are real; otherwise they are at most rumours or beliefs.
+- Dialogue sounds like real people: short, natural sentences; no speeches, no exposition dumps.
+- Keep names, ages, looks, places and the timeline exactly as given. Never rename anyone."""
+
+STYLIZED_RULES = """Stylized mode. The story may be fantastical, but it follows its own world's rules,
+keeps cause and effect clear, and keeps names, looks, places and the timeline exactly as given."""
+
+
+def mode_rules(mode: str) -> str:
+    return REALISTIC_RULES if mode == "realistic" else STYLIZED_RULES
+
+
+def age_text(c: dict, current_year: Any) -> str:
+    try:
+        return f"age {int(current_year) - int(c['birth_year'])}"
+    except (KeyError, TypeError, ValueError):
+        return "age unknown"
+
+
+# ---- story bible: the fixed facts every later prompt repeats ----------------------
+
+def story_bible(mode: str, world: dict, plan: dict, chars: list[dict], roles: dict[str, str]) -> str:
+    """Plain, fixed-format reference. Every scene, shot and check prompt gets the same text,
+    so the model never has to remember a fact from an earlier call."""
+    year = world.get("current_year", "")
+    lines = [
+        f"# Story bible: {plan.get('title', '')}",
+        "",
+        "## Rules of writing",
+        mode_rules(mode),
+        "",
+        f"## World {world['world_id']} = {world['name']}",
+        f"Year: {year} ({world.get('calendar', '')}). Era: {world.get('era', '')}.",
+        f"Technology: {world.get('technology', '')}",
+        f"Magic: {world.get('magic', '') or 'none'}",
+        "Places:",
+        *[f"- {l['name']}: {l['description']}" for l in world.get("key_locations", [])],
+        "World rules:",
+        *[f"- {r}" for r in world.get("rules", [])],
+    ]
+    if world.get("forbidden_terms"):
+        lines.append(f"Never exists here: {', '.join(world['forbidden_terms'])}")
+    lines += ["", "## Characters (use exactly these IDs and names; looks never change)"]
+    for c in chars:
+        lines.append(
+            f"- {c['character_id']} = {c['name']} | {roles.get(c['character_id']) or c.get('role', '')} | "
+            f"{c.get('species', '')}, {age_text(c, year)} | {c.get('status', 'alive')}"
+        )
+        lines.append(f"  looks: {c.get('appearance', '')}")
+        lines.append(f"  wears: {c.get('clothing', '')}")
+        lines.append(f"  personality: {c.get('personality', '')}")
+        if c.get("history"):
+            lines.append(f"  history: {c['history']}")
+    lines += [
+        "", "## Plot (in this order)",
+        f"1. Beginning: {plan.get('beginning', '')}",
+        *[f"{i}. Turning point: {t}" for i, t in enumerate(plan.get("turning_points", []), start=2)],
+        f"{len(plan.get('turning_points', [])) + 2}. Climax: {plan.get('climax', '')}",
+        f"{len(plan.get('turning_points', [])) + 3}. Ending: {plan.get('ending', '')}",
+        f"Conflict: {plan.get('main_conflict', '')}",
+    ]
+    if plan.get("connections"):
+        lines += ["", "## Links to canon", *[f"- {c}" for c in plan["connections"]]]
+    return "\n".join(lines) + "\n"
+
+
+# ---- script: one fixed, line-numbered format for humans and models ------------------
+
+def script_text(sp, names: dict[str, str], outline=None) -> str:
+    """SCENE / PRESENT / ACTION / L1.. lines. Line IDs are SCENE_001:L1 etc. and match line_timings."""
+    beats = {o.scene_id: o for o in (outline.scenes if outline else [])}
+    out = [f"TITLE: {sp.title}", f"WORLD: {sp.world_id}", ""]
+    for n, sc in enumerate(sp.scenes, start=1):
+        o = beats.get(sc.scene_id)
+        present = ", ".join(f"{c} ({names.get(c, c)})" for c in sc.character_ids) or "nobody"
+        out.append(f"SCENE {n} [{sc.scene_id}] {sc.location.upper()} - {sc.time_of_day.upper()}")
+        if o and o.beat:
+            out.append(f"BEAT: {o.beat}")
+        out.append(f"PRESENT: {present}")
+        out.append(f"ACTION: {sc.action}")
+        for i, d in enumerate(sc.dialogues, start=1):
+            who = "NARRATOR" if d.character_id == "NARRATOR" else f"{d.character_id} ({names.get(d.character_id, d.character_id)})"
+            where = "on screen" if d.on_screen else "off screen"
+            out.append(f"  L{i} {who} [{d.emotion}, {where}]: \"{d.text}\"")
+        out.append(f"SETTING: {sc.environment}. Props: {', '.join(sc.props) or 'none'}.")
+        out.append(f"CAMERA: {sc.camera_notes}. MOOD: {sc.mood}. SOUND: {sc.sound}. MUSIC: {sc.music}")
+        if o and o.ends_with:
+            out.append(f"ENDS WITH: {o.ends_with}")
+        out.append("")
+    return "\n".join(out)

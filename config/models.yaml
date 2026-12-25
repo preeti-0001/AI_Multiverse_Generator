@@ -22,6 +22,17 @@ image:
   ip-adapter-plus_sdxl_vit-h.safetensors:
     license: Apache-2.0 (check the model card)
     commercial_ok: true
+  # FaceID (image.use_faceid). The weights and insightface's face models are released for
+  # non-commercial research use only; with publishable: true the pipeline does not use FaceID.
+  ip-adapter-faceid-plusv2_sdxl.bin:
+    license: non-commercial research only (see the h94/IP-Adapter-FaceID model card)
+    commercial_ok: false
+  ip-adapter-faceid-plusv2_sdxl_lora.safetensors:
+    license: non-commercial research only (see the h94/IP-Adapter-FaceID model card)
+    commercial_ok: false
+  insightface-buffalo_l:
+    license: non-commercial research only (insightface model zoo)
+    commercial_ok: false
 tts:
   qwen3-tts-12hz-1.7b:
     license: Apache-2.0

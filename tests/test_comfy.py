@@ -123,3 +123,78 @@ def test_check_reports_missing_nodes_and_models(settings):
     assert any("IPAdapter" in p and "not installed" in p for p in problems)
     assert any("sd_xl_base_1.0.safetensors" in p for p in problems)
     assert not any("wan2.2_ti2v" in p for p in problems)
+
+
+class QueueSession:
+    """Records submit order; job 'p2' fails the first time it is waited on."""
+
+    def __init__(self):
+        self.submitted = []
+        self.deleted = []
+        self.failed_once = False
+
+    def post(self, url, json=None, **kw):
+        if url.endswith("/prompt"):
+            pid = f"p{len(self.submitted) + 1}"
+            self.submitted.append((pid, json["prompt"]["n"]))
+            return Resp(200, {"prompt_id": pid})
+        if url.endswith("/queue"):
+            self.deleted += json["delete"]
+        return Resp(200, {})
+
+    def get(self, url, **kw):
+        pid = url.rsplit("/", 1)[1]
+        if pid == "p2" and not self.failed_once:
+            self.failed_once = True
+            return Resp(200, {pid: {"status": {"status_str": "error", "messages": [
+                ["execution_error", {"node_type": "KSampler", "exception_message": "OOM"}]]}}})
+        n = dict(self.submitted)[pid]
+        return Resp(200, {pid: {"status": {"status_str": "success", "completed": True},
+                                "outputs": {"1": {"images": [{"filename": f"{n}.png", "subfolder": "", "type": "output"}]}}}})
+
+
+def test_run_many_keeps_jobs_queued_and_retries_a_failure():
+    s = QueueSession()
+    c = ComfyClient(ComfyUIConfig(poll_seconds=0.01, job_retries=1), session=s)
+    jobs = [(k, {"n": k}) for k in ("a", "b", "c", "d")]
+    out = [(k, refs[0]["filename"]) for k, refs in c.run_many(jobs, timeout=5, ahead=2)]
+    assert out == [("a", "a.png"), ("b", "b.png"), ("c", "c.png"), ("d", "d.png")]
+    # two were queued before the first finished
+    assert [n for _, n in s.submitted[:2]] == ["a", "b"]
+
+
+def test_uploads_happen_once_per_name(tmp_path):
+    class UploadSession:
+        def __init__(self):
+            self.n = 0
+
+        def post(self, url, **kw):
+            self.n += 1
+            return Resp(200, {"name": "x.png", "subfolder": ""})
+
+    f = tmp_path / "x.png"
+    f.write_bytes(b"png")
+    s = UploadSession()
+    c = ComfyClient(ComfyUIConfig(), session=s)
+    assert c.upload_image(f, "mvgen_abc.png") == c.upload_image(f, "mvgen_abc.png") == "x.png"
+    assert s.n == 1
+
+
+def test_check_names_missing_faceid_files(settings):
+    from mvgen.comfyui.check import check_faceid
+
+    class C:
+        def __init__(self, files):
+            self.files = files
+
+        def list_models(self, folder):
+            return self.files.get(folder, [])
+
+    full = {"ipadapter": ["ip-adapter-faceid-plusv2_sdxl.bin"],
+            "loras": ["ip-adapter-faceid-plusv2_sdxl_lora.safetensors"],
+            "clip_vision": ["CLIP-ViT-H-14-laion2B-s32B-b79K.safetensors"]}
+    assert check_faceid(settings, C(full)) == []
+    problems = check_faceid(settings, C({**full, "loras": []}))
+    assert problems == ["FaceID (FACEID PLUS V2): put ip-adapter-faceid-plusv2_sdxl_lora.safetensors in ComfyUI\\models\\loras\\"]
+    settings.image.faceid_preset = "FACEID PLUS - SD1.5 only"
+    assert "not an SDXL FaceID preset" in check_faceid(settings, C(full))[0]

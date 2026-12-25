@@ -38,6 +38,8 @@ class LLMConfig(BaseModel):
     connect_timeout: float = 10
     read_timeout: float = 600
     chars_per_token: float = 3.5
+    keep_alive: str = "30m"              # keep the model loaded between calls (GpuGuard still unloads it)
+    cache: bool = True                   # identical prompts reuse the stored reply instead of calling Ollama
 
 
 class ComfyUIConfig(BaseModel):
@@ -49,6 +51,7 @@ class ComfyUIConfig(BaseModel):
     audio_timeout: float = 900
     restart_wait: float = 180
     job_retries: int = 1
+    queue_ahead: int = 3                 # jobs kept queued in ComfyUI so the GPU never waits for the next one
 
 
 class GPUConfig(BaseModel):
@@ -57,6 +60,7 @@ class GPUConfig(BaseModel):
 
 
 class StoryConfig(BaseModel):
+    mode: str = "realistic"            # realistic (grounded story, photoreal images) or stylized
     max_scenes: int = 3
     min_scenes: int = 2
     max_characters: int = 2
@@ -70,9 +74,12 @@ class StoryConfig(BaseModel):
 
 
 class ApprovalsConfig(BaseModel):
-    screenplay: bool = True
-    designs: bool = True
-    episode: bool = True
+    """Human review gates, in pipeline order. See docs/REVIEW_PROTOCOL.md."""
+    world: bool = True                 # a newly designed world (reused canon worlds pass)
+    cast: bool = True                  # newly designed characters (reused canon characters pass)
+    screenplay: bool = True            # script, continuity report and shot plan
+    designs: bool = True               # world and character images; approving locks every face
+    episode: bool = True               # the finished video
 
 
 class ImageConfig(BaseModel):
@@ -94,6 +101,20 @@ class ImageConfig(BaseModel):
     style_weight: float = 0.6            # how strongly the world's style image steers every picture
     character_weight: float = 0.7        # how strongly a character's front image steers their look
     use_ipadapter: bool = True           # false: text prompts only (no ComfyUI_IPAdapter_plus needed)
+    # IP-Adapter FaceID: matches the face itself (insightface embedding of the approved face portrait),
+    # not just the overall look. Needs insightface plus the FaceID model and LoRA in ComfyUI.
+    use_faceid: bool = True
+    faceid_preset: str = "FACEID PLUS V2"
+    faceid_weight: float = 0.85          # raise if faces still drift; lower if expressions look frozen
+    faceid_v2_weight: float = 1.0        # PLUS V2 only: how closely the face structure is copied
+    faceid_lora_strength: float = 0.6
+    faceid_provider: str = "CPU"         # insightface runs here; CPU keeps the 8 GB GPU free
+    # story.mode realistic: added to every image prompt / negative prompt
+    realistic_style: str = (
+        "photorealistic cinematic film still, live-action, natural light, realistic skin texture, "
+        "35mm lens, shallow depth of field"
+    )
+    realistic_negative: str = "cartoon, anime, illustration, painting, drawing, 3d render, cgi, plastic skin, doll"
 
 
 class VideoConfig(BaseModel):
@@ -158,6 +179,12 @@ class ExportConfig(BaseModel):
     preset: str = "medium"
     subtitles: str = "burn"              # burn (always visible), soft (selectable track) or none
     speaker_names: bool = True           # "Mira: ..." in subtitles
+    workers: int = 4                     # shot segments encoded in parallel
+
+
+class WebConfig(BaseModel):
+    host: str = "127.0.0.1"
+    port: int = 8000
 
 
 class Settings(BaseModel):
@@ -174,6 +201,8 @@ class Settings(BaseModel):
     audio: AudioConfig = Field(default_factory=AudioConfig)
     shots: ShotConfig = Field(default_factory=ShotConfig)
     export: ExportConfig = Field(default_factory=ExportConfig)
+    web: WebConfig = Field(default_factory=WebConfig)
+    profile: str = ""
     publishable: bool = False
     models: dict[str, Any] = Field(default_factory=dict)
 
@@ -183,6 +212,11 @@ class Settings(BaseModel):
     def path_of(self, value: str) -> Path:
         p = Path(value)
         return p if p.is_absolute() else self.root / p
+
+    @property
+    def faceid_active(self) -> bool:
+        """FaceID's models are non-commercial: never used when the output is meant to be published."""
+        return self.image.use_ipadapter and self.image.use_faceid and not self.publishable
 
     def story_dir(self, story_id: str) -> Path:
         return self.path("stories") / story_id
@@ -196,6 +230,13 @@ ENV_OVERRIDES = {
     "MONGODB_URI": ("mongo", "uri"),
     "MONGODB_DATABASE": ("mongo", "database"),
 }
+
+
+def _merge(base: dict, extra: dict) -> dict:
+    out = dict(base)
+    for k, v in extra.items():
+        out[k] = _merge(out[k], v) if isinstance(v, dict) and isinstance(out.get(k), dict) else v
+    return out
 
 
 def _read_yaml(path: Path) -> dict[str, Any]:
@@ -219,7 +260,8 @@ def find_root(start: Path | None = None) -> Path:
     return here
 
 
-def load_settings(root: Path | None = None) -> Settings:
+def load_settings(root: Path | None = None, profile: str | None = None) -> Settings:
+    """profile (or MVGEN_PROFILE) applies a named section of `profiles:` in settings.yaml on top."""
     if root is None:
         load_dotenv(Path.cwd() / ".env", override=False)
         root = find_root()
@@ -227,6 +269,13 @@ def load_settings(root: Path | None = None) -> Settings:
     load_dotenv(root / ".env", override=False)
 
     data = _read_yaml(root / "config" / "settings.yaml")
+    profiles = data.pop("profiles", {}) or {}
+    profile = profile or os.environ.get("MVGEN_PROFILE") or data.get("profile") or ""
+    if profile:
+        if profile not in profiles:
+            raise ValueError(f"unknown profile '{profile}'; settings.yaml defines {sorted(profiles) or 'none'}")
+        data = _merge(data, profiles[profile])
+        data["profile"] = profile
     for env_key, (section, key) in ENV_OVERRIDES.items():
         value = os.environ.get(env_key)
         if value:

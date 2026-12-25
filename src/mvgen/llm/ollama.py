@@ -3,14 +3,20 @@
 Structured calls send the Pydantic model's JSON schema in `format`, so Ollama
 constrains decoding to it, then validate the reply with Pydantic. On failure the
 error is sent back once and the model gets another try.
+
+With a cache attached, a reply is stored under a hash of the exact request (model,
+messages, schema, temperature and `cache_salt`). Re-running a stage whose prompt did
+not change costs nothing and gives the same text; the runner changes `cache_salt`
+when a stage is rejected, so a rejected stage gets fresh writing.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import re
 from collections.abc import Callable
-from typing import Any, TypeVar
+from typing import Any, Protocol, TypeVar
 
 import requests
 from pydantic import BaseModel, ValidationError
@@ -25,6 +31,11 @@ Message = dict[str, str]
 Validator = Callable[[Any], list[str]]
 
 _THINK_RE = re.compile(r"<think>.*?</think>", re.DOTALL)
+
+
+class ReplyCache(Protocol):
+    def cache_get(self, key: str) -> str | None: ...
+    def cache_put(self, key: str, reply: str) -> None: ...
 
 
 class LLMError(RuntimeError):
@@ -42,9 +53,29 @@ class StructuredOutputError(LLMError):
 
 
 class OllamaClient:
-    def __init__(self, cfg: LLMConfig, session: requests.Session | None = None):
+    def __init__(self, cfg: LLMConfig, session: requests.Session | None = None, cache: ReplyCache | None = None):
         self.cfg = cfg
         self.http = session or requests.Session()
+        self.cache = cache if cfg.cache else None
+        self.cache_salt = ""
+        self.cache_hits = 0
+
+    def _cache_key(self, kind: str, messages: list[Message], fmt: Any, temperature: float) -> str:
+        raw = json.dumps([kind, self.cfg.model, messages, fmt, temperature, self.cfg.num_predict, self.cache_salt],
+                         sort_keys=True, ensure_ascii=False)
+        return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+    def _cached(self, key: str) -> str | None:
+        if self.cache is None:
+            return None
+        hit = self.cache.cache_get(key)
+        if hit is not None:
+            self.cache_hits += 1
+        return hit
+
+    def _remember(self, key: str, reply: str) -> None:
+        if self.cache is not None and reply:
+            self.cache.cache_put(key, reply)
 
     # ---- helpers -------------------------------------------------------
     @property
@@ -80,6 +111,8 @@ class OllamaClient:
             payload["format"] = fmt
         if self.cfg.send_think_flag:
             payload["think"] = False
+        if self.cfg.keep_alive:
+            payload["keep_alive"] = self.cfg.keep_alive
         return payload
 
     # ---- server --------------------------------------------------------
@@ -114,6 +147,9 @@ class OllamaClient:
     ) -> str:
         self._check_size(messages)
         temp = self.cfg.creative_temperature if temperature is None else temperature
+        key = self._cache_key("chat", messages, fmt, temp) if fmt is None else ""
+        if key and (hit := self._cached(key)) is not None:
+            return hit
         payload = self._payload(messages, temp, fmt, stream)
         timeout = (self.cfg.connect_timeout, self.cfg.read_timeout)
         try:
@@ -138,7 +174,10 @@ class OllamaClient:
                 text = "".join(parts)
         except requests.RequestException as exc:
             raise LLMError(f"request to Ollama failed: {exc}") from exc
-        return _THINK_RE.sub("", text).strip()
+        text = _THINK_RE.sub("", text).strip()
+        if key:
+            self._remember(key, text)
+        return text
 
     def structured(
         self,
@@ -150,6 +189,14 @@ class OllamaClient:
     ) -> T:
         schema = model.model_json_schema()
         temp = self.cfg.structured_temperature if temperature is None else temperature
+        key = self._cache_key("structured", messages, schema, temp)
+        if (hit := self._cached(key)) is not None:
+            try:
+                parsed = model.model_validate_json(hit)
+                if not (validate(parsed) if validate else []):
+                    return parsed
+            except ValidationError:
+                pass  # schema changed since; ask again
         # Ollama's docs recommend also putting the schema in the prompt.
         convo = list(messages)
         convo[-1] = {
@@ -170,6 +217,7 @@ class OllamaClient:
                 parsed = None
                 problems = [f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in exc.errors()[:10]]
             if not problems:
+                self._remember(key, raw)
                 return parsed  # type: ignore[return-value]
             log.info("structured output attempt %s/%s failed: %s", attempt, attempts, problems)
             convo = convo + [

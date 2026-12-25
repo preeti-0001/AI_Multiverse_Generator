@@ -11,7 +11,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -29,11 +29,14 @@ class Workflow:
     graph: dict[str, Any]
     inputs: dict[str, dict[str, str]]
     required: list[str]
+    _digest: str | None = field(default=None, repr=False, compare=False)
 
     def digest(self) -> str:
-        h = hashlib.sha256(self.path.read_bytes())
-        h.update(self.path.with_suffix(".inputs.yaml").read_bytes())
-        return h.hexdigest()
+        if self._digest is None:
+            h = hashlib.sha256(self.path.read_bytes())
+            h.update(self.path.with_suffix(".inputs.yaml").read_bytes())
+            self._digest = h.hexdigest()
+        return self._digest
 
     def _node_by_title(self, title: str) -> tuple[str, dict]:
         matches = [(k, v) for k, v in self.graph.items() if v.get("_meta", {}).get("title") == title]
@@ -72,6 +75,7 @@ class Workflow:
 class WorkflowLibrary:
     def __init__(self, folder: Path):
         self.folder = folder
+        self._cache: dict[str, tuple[tuple, Workflow]] = {}
 
     def find(self, name: str) -> Path:
         hits = sorted(self.folder.rglob(f"{name}.json"))
@@ -80,10 +84,20 @@ class WorkflowLibrary:
         return hits[0]
 
     def load(self, name: str) -> Workflow:
+        """Parsed once; loaded again only when the JSON or its sidecar changes on disk."""
         path = self.find(name)
         sidecar = path.with_suffix(".inputs.yaml")
         if not sidecar.exists():
             raise WorkflowError(f"{path.name} has no {sidecar.name}")
+        stamp = (str(path), path.stat().st_mtime_ns, sidecar.stat().st_mtime_ns)
+        hit = self._cache.get(name)
+        if hit and hit[0] == stamp:
+            return hit[1]
+        wf = self._load(name, path, sidecar)
+        self._cache[name] = (stamp, wf)
+        return wf
+
+    def _load(self, name: str, path: Path, sidecar: Path) -> Workflow:
         graph = json.loads(path.read_text(encoding="utf-8"))
         if "nodes" in graph and "links" in graph:
             raise WorkflowError(

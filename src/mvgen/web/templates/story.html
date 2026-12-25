@@ -1,0 +1,151 @@
+{% extends "base.html" %}
+{% block title %}{{ story.story_id }} {{ story.title or '' }} · Multiverse Studio{% endblock %}
+{% block head %}{% if active_job %}<meta http-equiv="refresh" content="5">{% endif %}{% endblock %}
+{% block body %}
+{% set gate = packet.gate %}
+<p class="crumbs"><a href="/">Stories</a> / {{ story.story_id }}</p>
+<section class="hero">
+  <div>
+    <h1>{{ story.title or 'Untitled story' }} <span class="pill {{ story.status }}">{{ story.status }}</span></h1>
+    <p class="muted">{{ story.story_id }} · seed {{ story.seed }}
+      {% if world %}· world <a href="/worlds/{{ world.world_id }}">{{ world.world.name }}</a>{% if world.created %} (new){% endif %}{% endif %}
+      {% if cast %}· cast {% for m in cast.members %}<a href="/characters/{{ m.character_id }}">{{ m.name }}</a>{% if not loop.last %}, {% endif %}{% endfor %}{% endif %}</p>
+  </div>
+  <div class="actions">
+    {% if active_job %}
+      <span class="pill running">{{ active_job.status }} · {{ active_job.job_id }}</span>
+    {% elif not gate and story.status != 'published' %}
+      <form method="post" action="/stories/{{ story.story_id }}/run" class="inline"><button class="primary">Run</button></form>
+    {% endif %}
+  </div>
+</section>
+
+<ol class="pipeline">
+  {% for s in stages %}
+  <li class="st {{ s.status }}{% if s.gate %} gate{% endif %}" title="{{ s.error or '' }}">
+    <span>{{ s.stage }}</span>
+    {% if s.gate %}<em class="{% if s.approved %}ok{% else %}wait{% endif %}">{{ s.gate }} {% if s.approved %}approved{% else %}review{% endif %}</em>{% endif %}
+  </li>
+  {% endfor %}
+</ol>
+
+{% for j in jobs[:1] if j.status == 'failed' %}
+<div class="flash bad">Last run failed: {{ j.error }}</div>
+{% endfor %}
+
+{% if gate %}
+{% set g = packet.guide %}
+<section class="review">
+  <h2>Review: {{ g.title }}</h2>
+  <p>{{ g.intro }}</p>
+  {% for sec in packet.sections %}
+  <details class="sec" {% if loop.first %}open{% endif %}>
+    <summary>{{ sec.title }}</summary>
+    {% if sec.video %}<video controls preload="metadata" src="{{ sec.video|media }}"></video>{% endif %}
+    {% if sec.text %}<pre>{{ sec.text }}</pre>{% endif %}
+    {% if sec.images %}
+    <div class="gallery">
+      {% for label, rel in sec.images %}
+      {% if rel is present %}<figure><a href="{{ rel|media }}"><img src="{{ rel|media }}" alt="{{ label }}" loading="lazy"></a><figcaption>{{ label }}</figcaption></figure>{% endif %}
+      {% endfor %}
+    </div>
+    {% endif %}
+  </details>
+  {% endfor %}
+
+  <div class="cols">
+    <div>
+      <h3>Check</h3>
+      <ul class="checklist">
+        {% for q in g.checklist %}<li><label><input type="checkbox"> {{ q }}</label></li>{% endfor %}
+      </ul>
+      <form method="post" action="/stories/{{ story.story_id }}/approve" class="box">
+        <h3>Approve</h3>
+        <p class="small muted">{{ g.approve_effect }}</p>
+        <input name="comment" placeholder="comment (optional)">
+        {% if gate == 'screenplay' and continuity and not continuity.passed %}
+        <label class="small"><input type="checkbox" name="force" value="1"> approve despite continuity errors</label>
+        {% endif %}
+        <label class="small"><input type="checkbox" name="and_run" value="1" checked> continue the run</label>
+        <button class="primary">Approve {{ gate }}</button>
+      </form>
+    </div>
+    <div>
+      <form method="post" action="/stories/{{ story.story_id }}/revise" class="box">
+        <h3>Request changes</h3>
+        <p class="small muted">Write an instruction. The next run redoes that part from its current version plus your note,
+          and keeps everything else. Notes stay attached, so later re-runs still follow them.</p>
+        <select name="item">
+          {% for t in packet.targets %}<option value="{{ t.stage }}::{{ t.target }}">{{ t.stage }}: {{ t.label }}</option>{% endfor %}
+        </select>
+        <textarea name="note" rows="3" required placeholder="e.g. Make Mira ten years older, with grey streaks in her hair"></textarea>
+        <label class="small"><input type="checkbox" name="and_run" value="1" checked> apply now (start a run)</label>
+        <button>Save note</button>
+      </form>
+      <form method="post" action="/stories/{{ story.story_id }}/reject" class="box" onsubmit="return confirm('Throw away this stage and everything after it?')">
+        <h3>Start a part over</h3>
+        <select name="stage">{% for s in stage_list %}{% if s != 'publish' %}<option>{{ s }}</option>{% endif %}{% endfor %}</select>
+        <button class="danger">Redo from this stage</button>
+      </form>
+      <p class="small">Or edit directly:
+        {% if world and world.created %}<a href="/stories/{{ story.story_id }}/edit/world">world</a> ·{% endif %}
+        {% for m in (cast.members if cast else []) if m.is_new %}<a href="/stories/{{ story.story_id }}/edit/character:{{ m.character_id }}">{{ m.name }}</a> · {% endfor %}
+        {% for n in editable if n in artifacts %}<a href="/stories/{{ story.story_id }}/edit/{{ n }}">{{ n }}</a>{% if not loop.last %} · {% endif %}{% endfor %}
+      </p>
+    </div>
+  </div>
+</section>
+{% endif %}
+
+{% if notes %}
+<h2>Reviewer notes</h2>
+<table class="list">
+  <tr><th>Note</th><th>Stage</th><th>Item</th><th>Text</th><th>At</th></tr>
+  {% for n in notes %}<tr><td>{{ n.note_id }}</td><td>{{ n.stage }}</td><td>{{ n.target or '-' }}</td><td>{{ n.note }}</td><td class="small muted">{{ n.created_at }}</td></tr>{% endfor %}
+</table>
+{% endif %}
+
+{% if final %}
+<h2>Episode</h2>
+<video class="episode" controls preload="metadata" src="{{ final.episode|media }}"></video>
+<p class="muted small">{{ final.actual_seconds }}s · {{ final.shots }} shots ({{ final.video_shots }} video, {{ final.still_shots }} still) · {{ final.dialogue_lines }} lines</p>
+{% endif %}
+
+{% if shots %}
+<h2>Shots</h2>
+<div class="gallery shots">
+  {% for s in shots.shots %}
+  {% set kf = 'stories/' ~ story.story_id ~ '/assets/keyframes/' ~ s.shot_id ~ '.png' %}
+  <figure>
+    {% if kf is present %}<a href="{{ kf|media }}"><img src="{{ kf|media }}" alt="{{ s.shot_id }}" loading="lazy"></a>{% else %}<div class="ph">not drawn yet</div>{% endif %}
+    <figcaption><strong>{{ s.shot_id }}</strong> {{ s.shot_type }} · {{ s.duration }}s · {{ s.mode }}<br>
+      <span class="small">{{ s.visual_description }}</span>
+      {% for l in s.lines %}<br><span class="small muted">{{ l.speaker or 'Narrator' }}: “{{ l.text }}”</span>{% endfor %}</figcaption>
+  </figure>
+  {% endfor %}
+</div>
+{% endif %}
+
+{% if script %}
+<details class="sec"><summary>Script</summary><pre>{{ script }}</pre></details>
+{% endif %}
+{% if bible %}
+<details class="sec"><summary>Story bible</summary><pre>{{ bible }}</pre></details>
+{% endif %}
+{% if plan %}
+<details class="sec"><summary>Plan</summary><pre>{{ plan|pretty }}</pre></details>
+{% endif %}
+{% if continuity %}
+<details class="sec"><summary>Continuity ({{ 'passed' if continuity.passed else 'FAILED' }})</summary>
+  <ul>{% for f in continuity.findings %}<li class="{{ f.level }}">[{{ f.level }}] {{ f.scene_id or '' }} {{ f.check }}: {{ f.message }}</li>{% else %}<li>No findings.</li>{% endfor %}</ul>
+</details>
+{% endif %}
+<details class="sec"><summary>All files ({{ artifacts|length }})</summary>
+  <ul class="cols3 small">{% for n in artifacts %}<li><a href="/api/stories/{{ story.story_id }}/artifacts/{{ n }}">{{ n }}</a>{% if n in editable or n.startswith('scenes/') %} · <a href="/stories/{{ story.story_id }}/edit/{{ n }}">edit</a>{% endif %}</li>{% endfor %}</ul>
+</details>
+{% if approvals %}
+<details class="sec"><summary>Approvals</summary>
+  <ul>{% for k, v in approvals.items() %}<li><strong>{{ k }}</strong> at {{ v.approved_at }}{% if v.forced %} (forced){% endif %}{% if v.comment %}: {{ v.comment }}{% endif %}</li>{% endfor %}</ul>
+</details>
+{% endif %}
+{% endblock %}

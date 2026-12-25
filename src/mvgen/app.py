@@ -35,17 +35,19 @@ def setup_logging(settings: Settings, verbose: bool = False) -> None:
     log_dir.mkdir(parents=True, exist_ok=True)
     logging.basicConfig(
         level=logging.DEBUG if verbose else logging.INFO,
-        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+        format="%(asctime)s %(levelname)s %(threadName)s %(name)s: %(message)s",
         handlers=[logging.FileHandler(log_dir / "mvgen.log", encoding="utf-8"), logging.StreamHandler()],
     )
+    for noisy in ("urllib3", "httpx", "multipart"):
+        logging.getLogger(noisy).setLevel(logging.WARNING)
 
 
 def build(root: Path | None = None, llm: OllamaClient | None = None, comfy: ComfyClient | None = None,
-          store: Store | None = None) -> App:
-    settings = load_settings(root)
+          store: Store | None = None, profile: str | None = None) -> App:
+    settings = load_settings(root, profile=profile)
     st = store or Store.connect(settings.mongo)
     st.ensure_indexes()
-    client = llm or OllamaClient(settings.llm)
+    client = llm or OllamaClient(settings.llm, cache=st)
     return App(
         settings=settings, store=st, llm=client, prompts=PromptLibrary(settings.path("prompts")),
         guard=GpuGuard(settings, client), comfy=comfy or ComfyClient(settings.comfyui),

@@ -12,13 +12,14 @@ from .conftest import FakeComfy, FakeLLM
 
 ALL_JSON = ["approvals.json", "cast.json", "clips.json", "continuity_report.json", "final_report.json",
             "kb_changes.json", "line_timings.json", "plan.json", "premise.md", "scene_list.json", "screenplay.json",
-            "selection.json", "shots.json"]
+            "script.md", "selection.json", "shot_plan.json", "shots.json", "story_bible.md"]
+ALL_GATES = ["world", "cast", "screenplay", "designs", "episode"]
 
 
 def run_to_end(a, story_id):
     ctx = a.story(story_id)
     gates = []
-    for _ in range(5):
+    for _ in range(8):
         res = runner.run(ctx)
         if res.finished:
             return gates
@@ -31,7 +32,7 @@ def test_story_to_published_episode(make_app):
     comfy = FakeComfy()
     a = make_app(comfy=comfy)
     sid = runner.create_story(a.story, seed=7)
-    assert run_to_end(a, sid) == ["screenplay", "designs", "episode"]
+    assert run_to_end(a, sid) == ALL_GATES
     st, ctx = a.store, a.story(sid)
 
     # every story JSON/Markdown is in MongoDB, not on disk
@@ -100,8 +101,9 @@ def test_second_story_reuses_world_and_character(make_app):
     a.settings.story.new_world_chance = 0.0
     a2 = make_app(llm=FakeLLM(new_chars=("Mira Vale", "Oren")))
     second = runner.create_story(a2.story, seed=2)
-    runner.run(a2.story(second), until="cast")
+    runner.run(a2.story(second))  # the world is canon: no world gate; Oren is new: cast gate
     ctx = a2.story(second)
+    assert runner.waiting_gate(ctx) == "cast"
     w = ctx.read_raw("world.json")
     assert not w["created"] and w["world_id"] == a.store.worlds()[0]["world_id"]
     cast = {m["name"]: m for m in ctx.cast()}
@@ -114,7 +116,7 @@ def test_second_story_reuses_world_and_character(make_app):
 def test_reject_deletes_this_storys_drafts(make_app):
     a = make_app()
     sid = runner.create_story(a.story, seed=3)
-    runner.run(a.story(sid))
+    run_to_gate(a, sid, "screenplay")
     assert a.store.db.worlds.count_documents({"canon_status": DRAFT}) == 1
     assert a.store.db.characters.count_documents({"canon_status": DRAFT}) == 2
     runner.reject(a.story(sid), "world")
@@ -127,7 +129,7 @@ def test_reject_deletes_this_storys_drafts(make_app):
 def test_continuity_errors_block_approval(make_app):
     a = make_app(llm=FakeLLM(action="Mira plugs in the electricity."))
     sid = runner.create_story(a.story, seed=4)
-    assert runner.run(a.story(sid)).waiting_gate == "screenplay"
+    run_to_gate(a, sid, "screenplay")
     report = a.story(sid).read_raw("continuity_report.json")
     assert not report["passed"]
     assert any(f["check"] == "world_forbids" for f in report["findings"])
@@ -148,13 +150,12 @@ def test_video_failure_falls_back_to_still(make_app):
 def test_editing_an_artifact_reruns_later_stages(make_app):
     a = make_app()
     sid = runner.create_story(a.story, seed=6)
-    ctx = a.story(sid)
-    runner.run(ctx)
+    ctx = run_to_gate(a, sid, "screenplay")
     plan = ctx.read_raw("plan.json")
     plan["title"] = "A Better Title"
     a.store.put_artifact(sid, "plan.json", plan)
     res = runner.run(ctx)
-    assert "scene_list" in res.ran and "plan" not in res.ran
+    assert "bible" in res.ran and "scene_list" in res.ran and "plan" not in res.ran
     assert json.dumps(ctx.read_raw("screenplay.json")).count("A Better Title") == 1
 
 
@@ -166,7 +167,7 @@ def test_dead_character_is_flagged(make_app):
     a.settings.story.new_world_chance = 0.0
     a2 = make_app(llm=FakeLLM(new_chars=("Kito",)))  # Kito is found by name, so the dead canon character is reused
     sid = runner.create_story(a2.story, seed=9)
-    runner.run(a2.story(sid))
+    run_to_gate(a2, sid, "screenplay")
     report = a2.story(sid).read_raw("continuity_report.json")
     assert any(f["check"] == "character_dead" for f in report["findings"])
 
@@ -174,7 +175,7 @@ def test_dead_character_is_flagged(make_app):
 def run_to_gate(a, story_id, gate):
     """Run and approve until the story waits at `gate` (left unapproved)."""
     ctx = a.story(story_id)
-    for _ in range(5):
+    for _ in range(8):
         res = runner.run(ctx)
         if res.waiting_gate == gate:
             return ctx
@@ -187,8 +188,13 @@ def test_rerun_skips_finished_stages(make_app):
     a = make_app()
     sid = runner.create_story(a.story, seed=10)
     first = runner.run(a.story(sid))
-    assert first.waiting_gate == "screenplay"
-    assert first.ran == ["selection", "world", "premise", "plan", "cast", "scene_list", "screenplay", "continuity"]
+    assert first.waiting_gate == "world" and first.ran == ["selection", "world"]
+    runner.approve(a.story(sid))
+    assert runner.run(a.story(sid)).ran == ["premise", "plan", "cast"]
+    runner.approve(a.story(sid))
+    third = runner.run(a.story(sid))
+    assert third.waiting_gate == "screenplay"
+    assert third.ran == ["bible", "scene_list", "screenplay", "continuity", "shot_plan"]
     llm = FakeLLM()
     a.llm = llm
     res = runner.run(a.story(sid))
@@ -205,6 +211,8 @@ def test_failure_is_recorded_and_resume_reuses_finished_scenes(make_app):
 
     a = make_app(llm=FailOnSecondScene())
     sid = runner.create_story(a.story, seed=11)
+    run_to_gate(a, sid, "cast")
+    runner.approve(a.story(sid))
     with pytest.raises(runner.StageFailed):
         runner.run(a.story(sid))
     rows = {r["stage"]: r for r in runner.status(a.story(sid))}
@@ -214,15 +222,14 @@ def test_failure_is_recorded_and_resume_reuses_finished_scenes(make_app):
     llm = FakeLLM()
     a.llm = llm
     res = runner.run(a.story(sid))
-    assert res.ran == ["screenplay", "continuity"]
+    assert res.ran == ["screenplay", "continuity", "shot_plan"]
     assert llm.calls.count("Scene") == 1  # SCENE_001 was reused; only SCENE_002 was extracted again
 
 
 def test_approval_is_void_when_approved_content_changes(make_app):
     a = make_app()
     sid = runner.create_story(a.story, seed=12)
-    ctx = a.story(sid)
-    runner.run(ctx)
+    ctx = run_to_gate(a, sid, "screenplay")
     assert runner.approve(ctx) == "screenplay"
     plan = ctx.read_raw("plan.json")
     plan["ending"] = "A different ending."

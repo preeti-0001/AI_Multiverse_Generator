@@ -8,6 +8,7 @@ Checked here:
   - with the global requires_crossing rule, a character outside their home world needs
     a 'travel' event into this world, or must be an alternate version native to it
   - first-milestone limits (scenes, characters, lines)
+  - realistic mode: supernatural words in a world without magic (warning)
 """
 from __future__ import annotations
 
@@ -18,6 +19,8 @@ from ..store import Store
 from ..story.models import ContinuityFinding, Screenplay
 
 NARRATOR = "NARRATOR"
+SUPERNATURAL = ("magic", "spell", "teleport", "superpower", "telepathy", "telepathic", "wizard", "witchcraft",
+                "levitate", "levitates", "resurrect", "resurrects", "invisible")
 
 
 def _scene_text(scene) -> str:
@@ -87,6 +90,14 @@ def check(
         for scene in screenplay.scenes:
             if pattern.search(_scene_text(scene)):
                 add("error", "world_forbids", f"'{term}' does not exist in {world.get('name', world_id)}", scene.scene_id)
+
+    magic = str(world.get("magic") or "").strip().lower()
+    if settings.story.mode == "realistic" and magic in ("", "none", "no magic", "n/a"):
+        for word in SUPERNATURAL:
+            pattern = re.compile(r"\b" + word + r"\b")
+            for scene in screenplay.scenes:
+                if pattern.search(_scene_text(scene)):
+                    add("warning", "realism", f"'{word}' in a world without magic (realistic mode)", scene.scene_id)
 
     for cid in sorted(new_ids & all_ids):
         add("info", "new_character", f"{cid} was created for this story and becomes canon when the episode is approved")

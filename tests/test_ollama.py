@@ -74,3 +74,35 @@ def test_prompt_too_long_is_refused_not_truncated():
     client = OllamaClient(LLMConfig(num_ctx=1000, num_predict=500), session=FakeSession([]))
     with pytest.raises(PromptTooLong):
         client.chat([{"role": "user", "content": "x" * 5000}])
+
+
+class MemoryCache:
+    def __init__(self):
+        self.data = {}
+
+    def cache_get(self, key):
+        return self.data.get(key)
+
+    def cache_put(self, key, reply):
+        self.data[key] = reply
+
+
+def test_identical_prompts_are_answered_from_the_cache():
+    session = FakeSession(['{"name": "a", "count": 1}', "prose", '{"name": "b", "count": 2}'])
+    c = OllamaClient(LLMConfig(), session=session, cache=MemoryCache())
+    msgs = [{"role": "user", "content": "make a thing"}]
+    assert c.structured(Thing, msgs).name == "a"
+    assert c.structured(Thing, msgs).name == "a"
+    assert c.chat([{"role": "user", "content": "write"}]) == "prose"
+    assert c.chat([{"role": "user", "content": "write"}]) == "prose"
+    assert len(session.payloads) == 2 and c.cache_hits == 2
+    assert session.payloads[0]["keep_alive"] == "30m"
+    c.cache_salt = "plan:1"  # a rejected stage gets fresh writing
+    assert c.structured(Thing, msgs).name == "b"
+
+
+def test_cache_can_be_turned_off():
+    session = FakeSession(["one", "two"])
+    c = OllamaClient(LLMConfig(cache=False), session=session, cache=MemoryCache())
+    assert c.chat([{"role": "user", "content": "x"}]) == "one"
+    assert c.chat([{"role": "user", "content": "x"}]) == "two"

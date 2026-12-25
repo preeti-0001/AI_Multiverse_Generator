@@ -1,0 +1,27 @@
+# SDXL + world style transfer + the character's body/outfit image + IP-Adapter FaceID on their approved face portrait.
+# Needs ComfyUI_IPAdapter_plus, insightface in ComfyUI's Python, and the FaceID model + LoRA (docs/COMFYUI_SETUP.md).
+# Logical input -> node title and input name in the API-format JSON next to this file.
+inputs:
+  checkpoint: {node: Checkpoint, input: ckpt_name}
+  positive: {node: Positive Prompt, input: text}
+  negative: {node: Negative Prompt, input: text}
+  width: {node: Image Size, input: width}
+  height: {node: Image Size, input: height}
+  seed: {node: Sampler, input: seed}
+  steps: {node: Sampler, input: steps}
+  cfg: {node: Sampler, input: cfg}
+  sampler: {node: Sampler, input: sampler_name}
+  scheduler: {node: Sampler, input: scheduler}
+  prefix: {node: Save, input: filename_prefix}
+  ipadapter_preset: {node: IPAdapter Loader, input: preset}
+  style_image: {node: Style Image, input: image}
+  style_weight: {node: Style Adapter, input: weight}
+  character_image: {node: Character Image, input: image}
+  character_weight: {node: Character Adapter, input: weight}
+  faceid_preset: {node: FaceID Loader, input: preset}
+  faceid_lora_strength: {node: FaceID Loader, input: lora_strength}
+  faceid_provider: {node: FaceID Loader, input: provider}
+  face_image: {node: Face Image, input: image}
+  face_weight: {node: Face Adapter, input: weight}
+  face_v2_weight: {node: Face Adapter, input: weight_faceidv2}
+required: [positive, seed, style_image, character_image, face_image]

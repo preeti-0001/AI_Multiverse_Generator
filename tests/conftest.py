@@ -76,7 +76,7 @@ def world_design(name="Lumen", forbidden=("electricity",)) -> WorldDesign:
         rules=["Memories fade if spoken aloud"], forbidden_terms=list(forbidden),
         key_locations=[KeyLocation(name="Canal Market", description="Floating stalls"),
                        KeyLocation(name="Old Lighthouse", description="Holds the city's memories")],
-        visual_style="Painterly watercolor animation, soft rim light, teal and amber palette, gentle film grain",
+        visual_style="Photorealistic live-action film, soft rim light, teal and amber colour grade, gentle film grain",
         allowed_genres=["GENRE_001", "GENRE_XXX"],
         star_system=StarSystem(name="Halo", stars=[Star(name="Ember", description="A small orange star")],
                                planets=[Planet(name=name, description="Ocean world", is_home_world=True, moons=["Pip"]),
@@ -95,6 +95,7 @@ class FakeLLM:
     def __init__(self, world_name="Lumen", new_chars=("Mira Vale", "Kito"), speaker=None, action="Mira waits in the rain.",
                  events=None, reuse_world=True):
         self.calls: list[str] = []
+        self.prompts: list[tuple[str, str]] = []  # (model or "chat", last message) for every call
         self.unloaded = 0
         self.world_name = world_name
         self.new_chars = list(new_chars)
@@ -111,10 +112,12 @@ class FakeLLM:
 
     def chat(self, messages, **kw):
         self.calls.append("chat")
+        self.prompts.append(("chat", messages[-1]["content"]))
         return "Some prose for the scene."
 
     def structured(self, model, messages, *, validate=None, temperature=None):
         self.calls.append(model.__name__)
+        self.prompts.append((model.__name__, messages[-1]["content"]))
         obj = self._make(model, messages[-1]["content"])
         if validate:
             problems = validate(obj)
@@ -132,7 +135,11 @@ class FakeLLM:
                 return WorldChoice(world_id=m.group(1), world_name=m.group(2), concept="")
             return WorldChoice(world_id="", world_name=self.world_name, concept="Lantern canals")
         if model is WorldDesign:
-            return world_design(self.world_name)
+            name = re.search(r'Design the world "(.+?)"', text)
+            d = world_design(name.group(1) if name else self.world_name)
+            if "Reviewer notes:" in text and "Previous version" in text:
+                d.era = "Revised Era"
+            return d
         if model is Plan:
             existing = re.findall(r"- (CHAR_\d+) (.+?) \[", text.split("Characters from other worlds")[0])
             chars = [PlanCharacter(character_id=cid, name=name, role="protagonist", description="", alternate_of="")
@@ -147,18 +154,22 @@ class FakeLLM:
                         climax="Mira opens it.", ending="A map to another world.", connections=[])
         if model is CharacterDesign:
             name = re.search(r"Design the character \"(.+?)\"", text)
+            revised = "Previous version" in text
             return CharacterDesign(
-                name=name.group(1).strip() if name else "Someone", role="supporting", species="Humans", birth_year=390,
-                appearance="short black hair, freckles", clothing="yellow raincoat",
+                name=name.group(1).strip() if name else "Someone", role="supporting", species="Humans",
+                birth_year=370 if revised else 390,
+                appearance="oval face, dark brown almond eyes, short straight black hair, freckles across the nose, "
+                           "light olive skin, slim build", clothing="yellow raincoat",
                 outfits=[Outfit(name=f"Outfit {i}", description=f"outfit number {i}") for i in range(1, 6)],
                 personality="curious", voice="young woman, quick, bright", relationships=[], history="Grew up on the canals",
                 timeline_position="Just started as a courier",
             )
         if model is SceneList:
             ids = self._cast_ids(text)
-            return SceneList(scenes=[SceneOutline(scene_id=f"SCENE_{i:03d}", title=f"Scene {i}", location="Canal Market",
-                                                  time_of_day="Night", character_ids=ids, summary="Something happens.")
-                                     for i in (1, 2)])
+            return SceneList(scenes=[SceneOutline(scene_id=f"SCENE_{i:03d}", title=f"Scene {i}", beat=beat,
+                                                  location="Canal Market", time_of_day="Night", character_ids=ids,
+                                                  summary="Something happens.", ends_with="Mira holds the package.")
+                                     for i, beat in ((1, "beginning"), (2, "ending"))])
         if model is Scene:
             scene_id = re.search(r"scene (SCENE_\d+)", text).group(1)
             ids = self._cast_ids(text)
@@ -256,15 +267,16 @@ class FakeComfy:
             return [{"filename": f"f_{i:05d}.png", "subfolder": "", "type": "output"} for i in range(self.video_frames)]
         if "SaveAudio" in kinds:
             return [{"filename": "a.flac", "subfolder": "", "type": "output", "music": "VAEDecodeAudio" in kinds}]
-        return [{"filename": "img.png", "subfolder": "", "type": "output"}]
+        return [{"filename": f"img_{len(self.graphs)}.png", "subfolder": "", "type": "output"}]
 
     def download(self, ref, dest):
         dest = Path(dest)
         dest.parent.mkdir(parents=True, exist_ok=True)
         if ref["filename"].endswith(".flac"):
             dest.write_bytes(tone_flac(3.0 if ref.get("music") else self.line_seconds))
-        else:
-            dest.write_bytes(tiny_png())
+        else:  # every image job gives a different picture, as a real model would
+            n = int(re.sub(r"\D", "", ref["filename"]) or 0)
+            dest.write_bytes(tiny_png(rgb=(n % 256, (n // 256) % 256, 90)))
         return dest
 
 

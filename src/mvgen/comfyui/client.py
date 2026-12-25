@@ -2,12 +2,17 @@
 
 Polls /history instead of holding a websocket open, so a ComfyUI crash or restart
 shows up as a connection error that we can wait out and recover from.
+
+`run_many` keeps a few jobs queued in ComfyUI, so the GPU starts the next job the
+moment one ends instead of waiting for us to poll, download and submit.
 """
 from __future__ import annotations
 
 import logging
 import time
 import uuid
+from collections import deque
+from collections.abc import Hashable, Iterable, Iterator
 from pathlib import Path
 
 import requests
@@ -30,6 +35,7 @@ class ComfyClient:
         self.cfg = cfg
         self.http = session or requests.Session()
         self.client_id = uuid.uuid4().hex
+        self._uploaded: dict[str, str] = {}
 
     @property
     def _url(self) -> str:
@@ -60,6 +66,17 @@ class ComfyClient:
         r.raise_for_status()
         return r.json()
 
+    def list_models(self, folder: str) -> list[str] | None:
+        """Files ComfyUI sees in models/<folder>, or None if this ComfyUI can't list them."""
+        try:
+            r = self.http.get(f"{self._url}/models/{folder}", timeout=10)
+        except requests.RequestException:
+            return None
+        if r.status_code >= 400:
+            return None
+        data = r.json()
+        return [str(x) for x in data] if isinstance(data, list) else None
+
     def free(self) -> None:
         try:
             self.http.post(f"{self._url}/free", json={"unload_models": True, "free_memory": True}, timeout=10)
@@ -68,8 +85,11 @@ class ComfyClient:
 
     # ---- files -------------------------------------------------------------
     def upload_image(self, path: Path, name: str | None = None) -> str:
-        """Upload to ComfyUI's input folder. Returns the name to use in LoadImage."""
+        """Upload to ComfyUI's input folder. Returns the name to use in LoadImage.
+        A name is uploaded once per session (callers put the content hash in the name)."""
         name = name or path.name
+        if name in self._uploaded:
+            return self._uploaded[name]
         with path.open("rb") as fh:
             r = self.http.post(
                 f"{self._url}/upload/image",
@@ -81,7 +101,8 @@ class ComfyClient:
             raise ComfyError(f"upload of {path.name} failed: {r.status_code} {r.text[:300]}")
         data = r.json()
         sub = data.get("subfolder") or ""
-        return f"{sub}/{data['name']}" if sub else data["name"]
+        self._uploaded[name] = f"{sub}/{data['name']}" if sub else data["name"]
+        return self._uploaded[name]
 
     def download(self, ref: dict, dest: Path) -> Path:
         r = self.http.get(
@@ -128,6 +149,14 @@ class ComfyClient:
                 raise ComfyError(f"job {prompt_id} timed out after {timeout:.0f}s")
             time.sleep(self.cfg.poll_seconds)
 
+    def cancel(self, prompt_ids: list[str]) -> None:
+        """Drop queued jobs we no longer want."""
+        if prompt_ids:
+            try:
+                self.http.post(f"{self._url}/queue", json={"delete": prompt_ids}, timeout=10)
+            except requests.RequestException:
+                pass
+
     def interrupt(self) -> None:
         try:
             self.http.post(f"{self._url}/interrupt", timeout=10)
@@ -156,6 +185,42 @@ class ComfyClient:
                     break
                 self.free()
         raise last if last else ComfyError("job failed")
+
+
+    def run_many(self, jobs: Iterable[tuple[Hashable, dict]], timeout: float, ahead: int = 3
+                 ) -> Iterator[tuple[Hashable, list[dict]]]:
+        """Run (key, workflow) jobs with up to `ahead` queued in ComfyUI; yields (key, refs) in order.
+        A failed job is retried on its own with `run`; queued jobs are dropped if the caller stops."""
+        source = iter(jobs)
+        pending: deque[tuple[Hashable, dict, str]] = deque()
+
+        def fill() -> None:
+            while len(pending) < max(1, ahead):
+                try:
+                    key, graph = next(source)
+                except StopIteration:
+                    return
+                pending.append((key, graph, self.submit(graph)))
+
+        try:
+            fill()
+            while pending:
+                key, graph, prompt_id = pending.popleft()
+                try:
+                    refs = output_refs(self.wait(prompt_id, timeout))
+                except ComfyUnavailable:
+                    raise
+                except ComfyError as exc:
+                    log.warning("queued job failed, retrying alone: %s", exc)
+                    self.cancel([p for _, _, p in pending])
+                    retry = [(k, g) for k, g, _ in pending]
+                    pending.clear()
+                    refs = self.run(graph, timeout)
+                    source = iter([*retry, *source])
+                fill()
+                yield key, refs
+        finally:
+            self.cancel([p for _, _, p in pending])
 
 
 def output_refs(entry: dict) -> list[dict]:

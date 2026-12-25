@@ -1,3 +1,5 @@
+import pytest
+
 from mvgen.kb import seed as kb_seed
 from mvgen.store import CANON, DRAFT
 
@@ -59,3 +61,29 @@ def test_artifacts_round_trip_and_folders(store):
     assert store.put_artifact("S", "plan.json", {"title": "y"}) != h1
     store.delete_artifacts("S", "scenes/")
     assert store.artifact_names("S") == ["plan.json", "premise.md"]
+
+
+def test_lease_is_exclusive_and_released(store):
+    from mvgen.store import Busy
+
+    with store.lease("pipeline", "one"):
+        assert store.lease_holder("pipeline") == "one"
+        with pytest.raises(Busy):
+            with store.lease("pipeline", "two"):
+                pass
+    with store.lease("pipeline", "two"):
+        pass
+    assert store.lease_holder("pipeline") is None
+
+
+def test_artifact_history_and_notes(store):
+    sid = store.create_story(1)
+    store.put_artifact(sid, "plan.json", {"v": 1})
+    store.put_artifact(sid, "plan.json", {"v": 1})  # unchanged: no new version
+    store.put_artifact(sid, "plan.json", {"v": 2})
+    assert store.previous_artifact(sid, "plan.json") == {"v": 1}
+    assert len(store.artifact_versions(sid, "plan.json")) == 1
+    store.delete_artifacts(sid, "plan.json")
+    assert store.previous_artifact(sid, "plan.json") == {"v": 2}
+    n = store.add_note(sid, gate="cast", stage="cast", note="older", target="CHAR_0001")
+    assert n["note_id"] == "NOTE_00001" and store.notes(sid, "cast")[0]["note"] == "older"

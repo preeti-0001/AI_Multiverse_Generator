@@ -42,22 +42,89 @@ and [docs/DESIGN.md](docs/DESIGN.md) for the design.
 The database starts with no worlds or characters. The first story creates them.
 
 ## Making a story
-$env:Path += ";C:\Users\Prity\AppData\Local\Microsoft\WinGet\Links"
-Ollama, ComfyUI and FFmpeg must be set up first ([docs/COMFYUI_SETUP.md](docs/COMFYUI_SETUP.md)); 
-`mvgen doctor` checks all three.
+Ollama, ComfyUI and FFmpeg must be set up first ([docs/COMFYUI_SETUP.md](docs/COMFYUI_SETUP.md));
+`mvgen doctor` checks all three. (If `ffmpeg` is not found, add WinGet's links folder to the path:
+`$env:Path += ";$env:LOCALAPPDATA\Microsoft\WinGet\Links"`.)
+
+The easiest way is the guided mode, which runs the story and asks for your review at every gate:
 
 ```powershell
-mvgen story new                    # world, premise, plan, cast, screenplay, continuity check; then waits
-mvgen story export STORY_0001      # writes the story's JSON/MD to data\exports\STORY_0001\ to read
-mvgen story approve STORY_0001     # 1. approve the screenplay
-mvgen story run STORY_0001         # world + character design images; then waits
-mvgen story approve STORY_0001     # 2. approve the designs (look in assets_library\)
-mvgen story run STORY_0001         # voices, lines, shots, keyframes, clips, music, assembly; then waits
-mvgen story approve STORY_0001     # 3. approve the episode
-mvgen story run STORY_0001         # publish: new world/characters and events become canon
+mvgen story new --guided           # runs, stops at each gate, shows the checklist, asks: approve / revise / reject
+mvgen story guided STORY_0001      # continue a story the same way
 ```
 
+Or the web interface, which shows worlds, characters (with their design images), stories,
+keyframes and episodes, and has the same review panel:
+
+```powershell
+mvgen web                          # http://127.0.0.1:8000
+```
+
+Or step by step:
+
+```powershell
+mvgen story new                    # selection + world; waits at the world gate (if the world is new)
+mvgen story review STORY_0001      # show what is waiting, with its checklist; approve / revise / reject
+mvgen story run STORY_0001         # continues to the next gate
+mvgen story revise STORY_0001 --note "Make Kito older" --target CHAR_0002   # a change, applied on the next run
+mvgen story approve STORY_0001 --comment "faces ok"
+```
+
+The gates, in order ([docs/REVIEW_PROTOCOL.md](docs/REVIEW_PROTOCOL.md) has the checklists):
+
+1. **world**: a newly designed world (a reused canon world passes on its own)
+2. **cast**: newly designed characters (reused canon characters pass on their own)
+3. **screenplay**: the script, the continuity report and the storyboard, before any GPU work
+4. **designs**: world and character images; approving **locks every character's face**
+5. **episode**: the finished video; approving publishes the story to canon
+
 `mvgen story status STORY_0001` shows each stage. `mvgen story list` lists stories.
+`mvgen --profile draft story run STORY_0001` checks a story fast (stills instead of video,
+fewer image steps, no music); `--profile final` renders at higher quality.
+
+### Realistic mode and consistency
+
+`story.mode: realistic` (the default) makes every story grounded: events need causes, no
+coincidences or unexplained magic, natural dialogue, and photoreal images (the
+`image.realistic_style` text and negative prompt are added to every picture; a photoreal
+SDXL checkpoint such as RealVisXL gives much better faces than the base model).
+`story.mode: stylized` allows anything the world's own rules allow.
+
+To keep the story easy for the model to follow and free of drift:
+
+- `story_bible.md` lists the fixed facts once (world, places, every character's ID, name, age
+  and look, the plot beats in order) and is repeated verbatim in every scene, shot and
+  continuity prompt.
+- Every scene in the outline has a beat and an `ends_with`; each scene is written from the
+  previous scene's real ending and last lines, and the outline's place, time and cast are
+  copied into the scene, so the script can't drift from the outline.
+- `script.md` is the whole screenplay in one fixed, line-numbered format
+  (`SCENE 1 [SCENE_001] ...`, `L1 CHAR_0001 (Mira Vale) [nervous, on screen]: "..."`).
+
+### Faces that never change
+
+Each character has a fixed identity: one seed for every picture of them, a fixed appearance
+text used word for word, and (once the designs gate is approved) locked reference images:
+IP-Adapter FaceID matches every picture's face to the approved face portrait through an
+insightface face embedding (`image.use_faceid`; setup and licence in
+[docs/COMFYUI_SETUP.md](docs/COMFYUI_SETUP.md#3a-face-matching-ip-adapter-faceid-recommended-for-realistic-mode)),
+and IP-Adapter Plus keeps body and clothing (the face portrait for close and medium shots, the
+front view for wide shots). A locked
+character's appearance and images can't be changed by any stage, revision or edit; the
+storyboard prompt is told not to describe looks at all. `mvgen kb unlock CHAR_0001` lifts the
+lock (the next design images will show a new face).
+
+### Speed
+
+- LLM replies are cached by their exact prompt (`llm_cache`): re-running a stage whose prompt
+  did not change is instant. Rejecting a stage gives it a new cache salt, so it is written fresh.
+- All writing (including the storyboard) happens before any GPU work, so Ollama and ComfyUI
+  swap the GPU as few times as possible.
+- ComfyUI jobs are queued a few ahead (`comfyui.queue_ahead`), so the GPU never waits for us.
+- Keyframes, clips, dialogue lines and music are incremental: each remembers a fingerprint of
+  what made it, and only items whose inputs changed are made again.
+- Media files are tracked by size and modification time instead of being re-read; uploads to
+  ComfyUI happen once per file; shot segments are encoded in parallel (`export.workers`).
 
 ### What a story creates
 
@@ -82,8 +149,9 @@ New worlds and characters are **drafts** until you approve the episode. Rejectin
 story's world or cast stage deletes its drafts.
 
 **Story records** in the `artifacts` collection (one document per file, with `story_id`
-and `name`): `selection.json, world.json, premise.md, plan.json, cast.json, scene_list.json,
-scenes/SCENE_###.md/.json, screenplay.json, continuity_report.json, world_design.json,
+and `name`; earlier versions are kept in `artifact_history`): `selection.json, world.json, premise.md,
+plan.json, cast.json, story_bible.md, scene_list.json, scenes/SCENE_###.md/.json, screenplay.json,
+script.md, continuity_report.json, shot_plan.json, world_design.json,
 character_design.json, voices.json, line_timings.json, shots.json, clips.json, music.json,
 final_report.json, approvals.json, kb_changes.json`. `stage_runs` tracks each stage.
 
@@ -102,12 +170,16 @@ final_report.json, approvals.json, kb_changes.json`. `stage_runs` tracks each st
 
 - If a run fails, run `mvgen story run STORY_0001` again. Finished stages, images, clips
   and audio files are reused.
+- To change something, prefer a note: `mvgen story revise STORY_0001 --stage plan --note "..."`
+  (or the web review panel). The stage is redone from its current version plus the note.
 - To edit a story file: `mvgen story export STORY_0001`, edit the file in
-  `data\exports\STORY_0001\`, then `mvgen story put STORY_0001 plan.json data\exports\STORY_0001\plan.json`.
+  `data\exports\STORY_0001\`, then `mvgen story put STORY_0001 plan.json data\exports\STORY_0001\plan.json`
+  (checked against its schema), or use the edit links in the web interface.
   The next `story run` re-runs only the stages after it.
-- To redo an image, delete it from its folder and run again before approving.
-- `mvgen story reject STORY_0001 --stage plan` clears the plan and everything after it.
-- An approval is void if the approved content changes afterwards.
+- To redo an image, leave a note on it (`--stage character_design --target CHAR_0001/side`).
+- `mvgen story reject STORY_0001 --stage plan` clears the plan and everything after it, for fresh writing.
+- An approval is void if the content it approved changes afterwards.
+- Only one run uses the pipeline (the GPU) at a time; the CLI and the web share a lease in MongoDB.
 
 ## Knowledge base commands
 
@@ -116,6 +188,7 @@ mvgen kb worlds                    # worlds (canon and draft) and their image fo
 mvgen kb characters --world WORLD_0001
 mvgen kb show CHAR_0001            # everything stored for one world or character
 mvgen kb export                    # every collection to data\exports\kb\*.json
+mvgen kb unlock CHAR_0001          # allow a locked character's look to change again
 mvgen kb seed --force              # reload the built-in genres/themes/ideas/rules
 ```
 
