@@ -10,3 +10,4 @@ data/exports/*.json
 stories/*/
 assets_library/
 logs/*.log
+prompt_studio/data/*
