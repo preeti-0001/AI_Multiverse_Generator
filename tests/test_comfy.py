@@ -163,6 +163,41 @@ def test_run_many_keeps_jobs_queued_and_retries_a_failure():
     assert [n for _, n in s.submitted[:2]] == ["a", "b"]
 
 
+class StuckSession:
+    """Job 'mine' never finishes; 'other' (someone else's) may be the one running."""
+
+    def __init__(self, running):
+        self.running = running
+        self.interrupts = []
+        self.deleted = []
+
+    def post(self, url, json=None, **kw):
+        if url.endswith("/prompt"):
+            return Resp(200, {"prompt_id": "mine"})
+        if url.endswith("/interrupt"):
+            self.interrupts.append(json)
+        if url.endswith("/queue"):
+            self.deleted += json["delete"]
+        return Resp(200, {})
+
+    def get(self, url, **kw):
+        if url.endswith("/queue"):
+            return Resp(200, {"queue_running": [[1, self.running, {}, {}]], "queue_pending": []})
+        return Resp(200, {})  # no history entry yet
+
+
+@pytest.mark.parametrize("running", ["mine", "other"])
+def test_timeout_stops_only_our_job(running):
+    s = StuckSession(running)
+    c = ComfyClient(ComfyUIConfig(poll_seconds=0.01, job_retries=0), session=s)
+    with pytest.raises(ComfyError, match="timed out"):
+        c.run({}, timeout=0.05)
+    if running == "mine":
+        assert s.interrupts == [{"prompt_id": "mine"}] and s.deleted == []
+    else:  # still queued behind another job: removed from the queue, the other job is left alone
+        assert s.interrupts == [] and s.deleted == ["mine"]
+
+
 def test_uploads_happen_once_per_name(tmp_path):
     class UploadSession:
         def __init__(self):

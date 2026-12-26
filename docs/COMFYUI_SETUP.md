@@ -98,6 +98,13 @@ use only. With `publishable: true` in `settings.yaml` the pipeline does not use 
    .\python_embeded\python.exe -m pip install onnxruntime insightface
    ```
 
+   For **ComfyUI Desktop**, use its own environment's Python (pin 0.7.3, the version
+   ComfyUI_IPAdapter_plus is written for):
+
+   ```powershell
+   & "$env:LOCALAPPDATA\Comfy-Desktop\ComfyUI-Installs\ComfyUI\ComfyUI\.venv\Scripts\python.exe" -m pip install onnxruntime "insightface==0.7.3"
+   ```
+
    On Windows pip may try to compile insightface and fail without Visual C++ build tools.
    If it does, install a prebuilt insightface wheel that matches ComfyUI's Python version
    (see https://github.com/cubiq/ComfyUI_IPAdapter_plus/issues/162), then restart ComfyUI.

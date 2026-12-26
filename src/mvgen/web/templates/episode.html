@@ -32,7 +32,7 @@
 
 <h2>Script</h2>
 {% if not script.scenes %}
-  {% if ep.status == 'scripting' %}<div class="panel tint"><div class="row"><span class="spinner"></span><strong>Writing the script…</strong></div></div>
+  {% if writing %}<div class="panel tint"><div class="row"><span class="spinner"></span><strong>Writing the script…</strong></div></div>
   {% else %}
   <form method="post" action="/episodes/{{ ep.episode_id }}/script" class="panel">
     <p>The AI plans the scenes first (where, when, who wears what), then writes each scene's action and dialogue.</p>

@@ -138,3 +138,39 @@ def test_add_episode_by_hand_or_by_suggestion(make_app):
     eps = a.store.episodes(sid)
     assert [e["title"] for e in eps[-2:]] == ["Finale", "The Return"] and eps[-1]["n"] == len(eps)
     assert len(a.store.story(sid)["outline"]["episodes"]) == len(eps)
+
+
+def test_failed_script_puts_the_status_back(make_app, monkeypatch):
+    a = make_app()
+    sid, eid = _episode(a)
+    before = a.store.episode(eid)["status"]
+
+    def boom(*args, **kw):
+        raise RuntimeError("the model gave up")
+
+    monkeypatch.setattr(a.llm, "structured", boom)
+    with pytest.raises(RuntimeError):
+        episodes.write_script(a, eid)
+    assert a.store.episode(eid)["status"] == before  # not stuck at "scripting"
+    a.store.update_episode(eid, {"status": "scripting"})  # stuck from an older failed run
+    with pytest.raises(RuntimeError):
+        episodes.write_script(a, eid)
+    assert a.store.episode(eid)["status"] == "planned"
+
+
+def test_too_many_shots_are_merged_not_failed():
+    from mvgen.story.models import ShotDraft
+    from mvgen.story.stages import fit_shot_count
+
+    def shot(char, lines, secs):
+        return ShotDraft(shot_type="medium", character_id=char, camera_move="static", visual_description="x",
+                         motion="y", line_indexes=lines, duration_seconds=secs)
+
+    shots = [shot("", [], 2), shot("A", [0], 3), shot("B", [1], 2), shot("B", [2], 2),
+             shot("A", [3], 3), shot("A", [4], 3), shot("B", [5], 4)]
+    out = fit_shot_count(shots, 6)
+    assert len(out) == 6
+    assert out[0].line_indexes == []                       # establishing shot kept alone
+    assert [i for s in out for i in s.line_indexes] == list(range(6))
+    assert out[2].character_id == "B" and out[2].line_indexes == [1, 2]   # same character merged first
+    assert len(fit_shot_count(shots, 2)) == 2 and fit_shot_count(shots, 2)[0].line_indexes == []

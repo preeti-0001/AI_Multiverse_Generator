@@ -42,7 +42,7 @@ comfyui:
   base_url: http://127.0.0.1:8188
   workflows: workflows
   poll_seconds: 2
-  image_timeout: 600
+  image_timeout: 1200       # SDXL + IPAdapter + FaceID can pass 10 min when RAM is tight
   video_timeout: 3600       # per clip; 1280x704 on 8 GB is slow
   audio_timeout: 900
   restart_wait: 180
@@ -95,6 +95,11 @@ image:
   ipadapter_preset: "PLUS (high strength)"
   style_weight: 0.6
   character_weight: 0.7
+  # Character design pictures (face, full body, outfits): one person, whole body, plain background.
+  design_style_weight: 0.35      # the world's style image is a landscape; higher paints its scenery and colours in
+  outfit_character_weight: 0.35  # how much the front view's clothes steer a new outfit (FaceID keeps the face)
+  design_negative: "scenery, landscape, detailed background, sky, trees, buildings, multiple people, crowd"
+  full_body_negative: "close-up, upper body, cowboy shot, portrait, cropped legs, cut off feet, cut off head, out of frame"
   use_ipadapter: true       # false = prompts only (weaker consistency)
   # IP-Adapter FaceID on each character's approved face portrait: the strongest face matching.
   # Needs insightface + the FaceID model and LoRA (docs/COMFYUI_SETUP.md). false = IP-Adapter Plus only.

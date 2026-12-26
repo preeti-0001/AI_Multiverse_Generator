@@ -7,12 +7,15 @@ first (ranked by vector memory), so the world grows only when a story needs some
 """
 from __future__ import annotations
 
+import json
 import logging
+import re
+import shutil
 from typing import TYPE_CHECKING
 
-from ..store import now
+from ..store import Busy, now
 from ..story.stages import stable_seed
-from . import brief
+from . import brief, images
 from .models import CastProposal, CharacterSheet, SettingProposal, StoryOutline
 from .worlds import add_place, add_relic
 
@@ -116,6 +119,137 @@ def approve(a: App, story_id: str, step: str) -> None:
     a.store.update_story(story_id, {"approvals": approvals, "step": nxt})
 
 
+# ---- rewrite the setting ------------------------------------------------------------------------
+
+def rewrite(a: App, story_id: str, step: str) -> list[str]:
+    """Throw away the places and artifacts ("setting") so they can be chosen anew.
+
+    The setting is no longer approved, its draft is cleared, and the episodes (scripts, renders, their
+    files and the events they recorded) are removed. The places and artifacts this story added to the
+    world are deleted with their pictures, unless another story uses them. Quick mode is turned off so
+    nothing is approved behind your back. Returns the removed episode IDs; the caller then asks for a
+    fresh proposal. (The cast is never thrown away: see redesign_cast.)"""
+    s = _story(a, story_id)
+    if step != "setting":
+        raise StepError(f"only the places and artifacts can be rewritten this way, not {step!r}")
+    if not (s.get("approvals") or {}).get("cast"):
+        raise StepError("approve the cast first")
+    eps = a.store.episodes(story_id)
+    ensure_idle(a, [story_id, *(e["episode_id"] for e in eps)])
+    fields: dict = {"step": step, "quick": False, "setting_proposal": None, "setting": {"places": [], "relics": []},
+                    "approvals": {k: v for k, v in (s.get("approvals") or {}).items() if k not in ("setting", "episodes")}}
+    removed = [e["episode_id"] for e in eps]
+    for e in eps:
+        drop_episode(a, e["episode_id"])
+    forget_made(a, s, characters=False)
+    a.store.update_story(story_id, fields)
+    return removed
+
+
+def ensure_idle(a: App, targets: list[str]) -> None:
+    busy = [j for t in targets for j in a.store.active_jobs(t)]
+    if busy:
+        raise Busy(f"wait for '{busy[0].get('label') or busy[0]['kind']}' to finish first")
+
+
+def _used_elsewhere(a: App, s: dict) -> tuple[set[str], str]:
+    """What the world's other stories use: the IDs in their casts, settings, drafts, episode scripts
+    and recorded events, and the text of their outlines and episodes (to find names they mention)."""
+    sid = s["story_id"]
+    used: set[str] = set()
+    texts: list[str] = []
+    for o in a.store.stories(s["world_id"]):
+        if o["story_id"] == sid:
+            continue
+        used |= {m.get("character_id") for m in (o.get("cast") or []) + (o.get("cast_proposal") or [])}
+        used |= {(m.get("linked_from") or {}).get("character_id") for m in o.get("cast_proposal") or []}
+        setting, prop = o.get("setting") or {}, o.get("setting_proposal") or {}
+        used |= set(setting.get("places") or []) | set(setting.get("relics") or [])
+        used |= {x.get("place_id") for x in prop.get("places") or []} | {x.get("relic_id") for x in prop.get("relics") or []}
+        texts += [o.get("idea", ""), json.dumps(o.get("outline") or {}, ensure_ascii=False)]
+        for e in a.store.episodes(o["story_id"]):
+            for sc in (e.get("script") or {}).get("scenes") or []:
+                used.add(sc.get("place_id"))
+                used |= {x.get("character_id") for x in sc.get("characters") or []}
+            texts += [e.get("title", ""), e.get("summary", ""), e.get("recap") or "",
+                      json.dumps(e.get("script") or {}, ensure_ascii=False)]
+    used |= {d.get("character_id") for d in a.store.db.events.find(
+        {"world_id": s["world_id"], "parent_story": {"$ne": sid}}, {"character_id": 1})}
+    used.discard(None)
+    used.discard("")
+    return used, "\n".join(texts)
+
+
+def _mentioned(name: str, text: str) -> bool:
+    name = (name or "").strip()
+    return bool(name) and re.search(rf"(?<!\w){re.escape(name)}(?!\w)", text, re.IGNORECASE) is not None
+
+
+def forget_made(a: App, s: dict, characters: bool = True) -> dict[str, list[str]]:
+    """Delete from the world the characters (if `characters`), places and artifacts that story `s`
+    created, unless another story uses or mentions them (by ID or by name). Their pictures and voices
+    go too. Returns the deleted IDs."""
+    sid = s["story_id"]
+    used, text = _used_elsewhere(a, s)
+    library = a.settings.path("library")
+    gone: dict[str, list[str]] = {"characters": [], "places": [], "relics": []}
+    if characters:
+        for c in a.store.find("characters", {"world_id": s["world_id"], "first_story": sid}):
+            cid = c["character_id"]
+            if cid in used or _mentioned(c.get("name"), text) or any((o.get("first_story") != sid) for o in
+                                  a.store.find("characters", {"linked_from.character_id": cid})):
+                continue
+            if c.get("linked_from"):  # the original forgets where they went
+                src = a.store.character(c["linked_from"]["character_id"])
+                if src:
+                    a.store.update("characters", src["character_id"], {"linked_to": [
+                        x for x in src.get("linked_to") or [] if x.get("character_id") != cid]})
+            a.store.delete("characters", cid)
+            shutil.rmtree(library / "characters" / cid, ignore_errors=True)
+            shutil.rmtree(a.settings.story_dir(cid), ignore_errors=True)
+            gone["characters"].append(cid)
+    for coll, key in (("places", "place_id"), ("relics", "relic_id")):
+        for d in a.store.find(coll, {"world_id": s["world_id"], "created_by_story": sid}):
+            if d[key] in used or _mentioned(d.get("name"), text):
+                continue
+            a.store.delete(coll, d[key])
+            shutil.rmtree(library / coll / d[key], ignore_errors=True)
+            gone[coll].append(d[key])
+    if gone["characters"]:  # artifacts owned by a deleted character have no owner now
+        for r in a.store.find("relics", {"owner": {"$in": gone["characters"]}}):
+            a.store.update("relics", r["relic_id"], {"owner": ""})
+    log.info("story %s: deleted from the world %s", sid, gone)
+    return gone
+
+
+def delete(a: App, story_id: str, forget: bool = False) -> str:
+    """Delete a story with its episodes (scripts, renders, files, recorded events). With `forget`,
+    the characters, places and artifacts it added to the world go too, unless another story uses them.
+    Returns the world ID."""
+    s = _story(a, story_id)
+    eps = a.store.episodes(story_id)
+    ensure_idle(a, [story_id, *(e["episode_id"] for e in eps)])
+    for e in eps:
+        drop_episode(a, e["episode_id"])
+    if forget:
+        forget_made(a, s)
+    a.store.db.meta.delete_one({"_id": f"gen:{story_id}"})
+    a.store.delete("stories", story_id)
+    shutil.rmtree(a.settings.story_dir(story_id), ignore_errors=True)
+    log.info("deleted story %s (%s)", story_id, s.get("title") or s.get("idea", "")[:40])
+    return s["world_id"]
+
+
+def drop_episode(a: App, episode_id: str) -> None:
+    """Delete an episode with everything made for it."""
+    db = a.store.db
+    for coll in ("artifacts", "artifact_history", "stage_runs", "notes", "items", "events"):
+        db[coll].delete_many({"story_id": episode_id})
+    db.meta.delete_one({"_id": f"gen:{episode_id}"})
+    a.store.delete("episodes", episode_id)
+    shutil.rmtree(a.settings.story_dir(episode_id), ignore_errors=True)
+
+
 # ---- 2. cast -------------------------------------------------------------------------------------
 
 def _story_query(s: dict) -> str:
@@ -174,38 +308,120 @@ def design_new_members(a: App, story_id: str, only: int | None = None, note: str
     s = _story(a, story_id)
     w = _world(a, s)
     members = s.get("cast_proposal") or []
-    species = [x.get("name", "") for x in [w.get("main_species") or {}] + (w.get("other_species") or [])]
     a.guard.for_llm()
     for i, m in enumerate(members):
         if m["kind"] == "existing" or (only is not None and i != only) or (m.get("sheet") and only is None):
             continue
         if progress:
             progress(f"Designing {m['name']}…")
-        link = "This is a new character, not linked to anyone."
-        if m.get("linked_from"):
-            src = a.store.character(m["linked_from"]["character_id"]) or {}
-            src_world = (a.store.world(src.get("world_id", "")) or {}).get("name", "another world")
-            kind = m["linked_from"]["kind"]
-            link = (f"This character {kind} from {src_world}: they were {src.get('name', '')} ({src.get('species', '')}), "
-                    f"personality: {src.get('personality', '')}; history: {src.get('history', '')}. "
-                    + ("They arrived in their own body and remember everything; keep their face and core self, "
-                       "dress them for this world." if kind == "transmigrated" else
-                       "They were reborn here as someone new with faint memories; give them a new body suited to this "
-                       "world but keep their core values and some echo of their old self."))
         others = [x.get("name", "") for j, x in enumerate(members) if j != i]
-        sheet = a.llm.structured(CharacterSheet, a.prompts.render(
-            "character_sheet", character_name=m["name"], role=m.get("role", ""), description=m.get("description", ""),
-            link=link, world=brief.world_brief(w), outline=brief.outline_text(s.get("outline") or {}),
-            others=", ".join(others) or brief.NONE, species=", ".join(x for x in species if x) or "humans",
-            revision=brief.revision_block(note, m.get("sheet") if note else None),
-        ), validate=_sheet_problems, temperature=a.settings.llm.creative_temperature)
-        data = sheet.model_dump()
-        data["name"] = m["name"]
-        if m.get("linked_from", {}).get("kind") == "transmigrated":
-            src = a.store.character(m["linked_from"]["character_id"]) or {}
-            data["appearance"] = src.get("appearance", data["appearance"])  # same body, same face
-        m["sheet"] = data
+        m["sheet"] = _design_sheet(a, s, w, m, others, note, m.get("sheet") if note else None)
         a.store.update_story(story_id, {"cast_proposal": members})
+
+
+def _design_sheet(a: App, s: dict, w: dict, m: dict, others: list[str], note: str = "", previous=None) -> dict:
+    """Ask the AI for one character sheet (m: name, role, description, linked_from)."""
+    species = [x.get("name", "") for x in [w.get("main_species") or {}] + (w.get("other_species") or [])]
+    link = "This is a new character, not linked to anyone."
+    if m.get("linked_from"):
+        src = a.store.character(m["linked_from"]["character_id"]) or {}
+        src_world = (a.store.world(src.get("world_id", "")) or {}).get("name", "another world")
+        kind = m["linked_from"]["kind"]
+        link = (f"This character {kind} from {src_world}: they were {src.get('name', '')} ({src.get('species', '')}), "
+                f"personality: {src.get('personality', '')}; history: {src.get('history', '')}. "
+                + ("They arrived in their own body and remember everything; keep their face and core self, "
+                   "dress them for this world." if kind == "transmigrated" else
+                   "They were reborn here as someone new with faint memories; give them a new body suited to this "
+                   "world but keep their core values and some echo of their old self."))
+    sheet = a.llm.structured(CharacterSheet, a.prompts.render(
+        "character_sheet", character_name=m["name"], role=m.get("role", ""), description=m.get("description", ""),
+        link=link, world=brief.world_brief(w), outline=brief.outline_text(s.get("outline") or {}),
+        others=", ".join(others) or brief.NONE, species=", ".join(x for x in species if x) or "humans",
+        revision=brief.revision_block(note, previous),
+    ), validate=_sheet_problems, temperature=a.settings.llm.creative_temperature)
+    data = sheet.model_dump()
+    data["name"] = m["name"]
+    if (m.get("linked_from") or {}).get("kind") == "transmigrated":
+        src = a.store.character(m["linked_from"]["character_id"]) or {}
+        data["appearance"] = src.get("appearance", data["appearance"])  # same body, same face
+    return data
+
+
+# ---- redesign an approved cast ---------------------------------------------------------------------
+
+SHEET_FIELDS = ("species", "gender", "age", "appearance", "personality", "voice", "history")
+
+
+def cast_to_redesign(a: App, s: dict) -> tuple[list[str], list[str]]:
+    """The characters of an approved cast that "rewrite cast" may redesign, and why the others are left
+    alone: those reused from the world or also cast in another story belong to more than this story."""
+    sid = s["story_id"]
+    elsewhere: set[str] = set()
+    for o in a.store.stories(s["world_id"]):
+        if o["story_id"] != sid:
+            elsewhere |= {m.get("character_id") for m in (o.get("cast") or []) + (o.get("cast_proposal") or [])}
+    ids, kept = [], []
+    for entry in s.get("cast") or []:
+        c = a.store.character(entry["character_id"])
+        if not c:
+            continue
+        if c.get("first_story") != sid:
+            kept.append(f"{c['name']} (an existing character of the world)")
+        elif c["character_id"] in elsewhere:
+            kept.append(f"{c['name']} (also in another story)")
+        else:
+            ids.append(c["character_id"])
+    return ids, kept
+
+
+def redesign_cast(a: App, story_id: str, note: str = "", progress=None) -> list[str]:
+    """Design again the characters this story created, in place: same IDs, names and roles, so the
+    setting, the episodes and their scripts stay as they are; nothing is deleted from the world. Their
+    pictures are dropped (the caller draws new ones), and a locked look is unlocked, since the creator
+    asked for a new one. Renders redo what the new look touches. Outfit IDs are kept so scripts still
+    point at them. A character whose voice is already designed keeps it. Returns the redesigned IDs."""
+    s = _story(a, story_id)
+    if not (s.get("approvals") or {}).get("cast"):
+        raise StepError("approve the cast first")
+    ids, _kept = cast_to_redesign(a, s)
+    if not ids:
+        raise StepError("this story has no characters of its own to redesign; open a character to change it")
+    w = _world(a, s)
+    members = s.get("cast_proposal") or []
+    by_cid = {m.get("character_id"): m for m in members}
+    roles = {m["character_id"]: m.get("role", "") for m in s.get("cast") or []}
+    names = [(a.store.character(m["character_id"]) or {}).get("name", "") for m in s.get("cast") or []]
+    a.guard.for_llm()
+    for cid in ids:
+        c = a.store.character(cid)
+        if progress:
+            progress(f"Redesigning {c['name']}…")
+        m = by_cid.get(cid) or {}
+        member = {"name": c["name"], "role": roles.get(cid) or c.get("role", ""),
+                  "description": m.get("description", ""), "linked_from": c.get("linked_from")}
+        previous = {**{k: c.get(k) for k in ("name", *SHEET_FIELDS)},
+                    "outfits": [{"name": o["name"], "description": o["description"]} for o in c.get("wardrobe") or []]}
+        sheet = _design_sheet(a, s, w, member, [n for n in names if n and n != c["name"]], note,
+                              previous if note.strip() else None)
+        if (c.get("voice_reference") or {}).get("path"):
+            sheet["voice"] = c.get("voice", sheet.get("voice", ""))  # the designed voice stays
+        old = c.get("wardrobe") or []
+        wardrobe = [{"outfit_id": old[i]["outfit_id"] if i < len(old) else f"O{i + 1}", "name": o["name"],
+                     "description": o["description"], "image": old[i].get("image") if i < len(old) else None}
+                    for i, o in enumerate(sheet.get("outfits") or [])]
+        used = {o["outfit_id"] for o in wardrobe}
+        wardrobe += [o for o in old if o["outfit_id"] not in used]  # outfits added by scripts stay, redrawn
+        a.store.unlock_character(cid)
+        a.store.update_character(cid, {**{k: sheet.get(k, c.get(k)) for k in SHEET_FIELDS}, "wardrobe": wardrobe},
+                                 unlocked=True)
+        images.drop_character(a, cid)
+        images.new_seeds(a, cid)
+        if a.embedder:
+            a.embedder.index("characters", a.store.find("characters", {"character_id": cid})[0])
+        if m:
+            m["sheet"] = {**sheet, "outfits": [{"name": o["name"], "description": o["description"]} for o in wardrobe]}
+            a.store.update_story(story_id, {"cast_proposal": members})
+    return ids
 
 
 def _sheet_problems(d: CharacterSheet) -> list[str]:

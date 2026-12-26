@@ -119,6 +119,13 @@ class ImageConfig(BaseModel):
     ipadapter_preset: str = "PLUS (high strength)"
     style_weight: float = 0.6            # how strongly the world's style image steers every picture
     character_weight: float = 0.7        # how strongly a character's front image steers their look
+    # A character's design pictures (face, full body, outfits): one person on a plain background.
+    design_style_weight: float = 0.35    # the world's style image is a landscape: lower keeps its scenery/colours out
+    outfit_character_weight: float = 0.35  # the front view (everyday clothes) steers new outfits this much; FaceID keeps the face
+    design_negative: str = "scenery, landscape, detailed background, sky, trees, buildings, multiple people, crowd"
+    full_body_negative: str = (
+        "close-up, upper body, cowboy shot, portrait, cropped legs, cut off feet, cut off head, out of frame"
+    )
     use_ipadapter: bool = True           # false: text prompts only (no ComfyUI_IPAdapter_plus needed)
     # IP-Adapter FaceID: matches the face itself (insightface embedding of the approved face portrait),
     # not just the overall look. Needs insightface plus the FaceID model and LoRA in ComfyUI.

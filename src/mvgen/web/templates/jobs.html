@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block title %}Jobs · Multiverse Studio{% endblock %}
+{% block body %}
+<section class="hero"><div><h1>Jobs</h1><p class="lead">Slow work runs one job at a time, because there is one GPU. Cancel a waiting job to take it out of the queue, or stop the running one: it ends at its next step.</p></div></section>
+
+<div id="jobs-live" hx-get="/jobs" hx-select="#jobs-live" hx-trigger="every 2s" hx-swap="outerHTML">
+<h2>Queue</h2>
+<table class="list">
+  <tr><th>Job</th><th>What</th><th>For</th><th>Status</th><th>Queued</th><th></th></tr>
+  {% for j in active %}
+  <tr><td class="small muted">{{ j.job_id }}</td>
+    <td>{{ j.label }}{% if j.progress %}<div class="tiny muted">{{ j.progress }}</div>{% endif %}</td>
+    <td class="small">{{ j.target }}</td>
+    <td>{% if j.cancel_requested %}<span class="pill warn">stopping</span>{% elif j.status == 'running' %}<span class="pill running">running</span>{% else %}<span class="pill queued">waiting</span>{% endif %}</td>
+    <td class="small muted">{{ (j.created_at or '')[5:16]|replace('T', ' ') }}</td>
+    <td>{% if not j.cancel_requested %}<form method="post" action="/jobs/{{ j.job_id }}/cancel" onsubmit='return confirm({{ (("Stop " if j.status == "running" else "Cancel ") ~ "“" ~ j.label ~ "”?")|tojson }})'>
+      <button class="small">{{ 'Stop' if j.status == 'running' else 'Cancel' }}</button></form>{% endif %}</td></tr>
+  {% else %}<tr><td colspan="6" class="empty">The queue is empty.</td></tr>{% endfor %}
+</table>
+
+<div class="row between" style="margin-top:1.6rem"><h2 style="margin:0">Finished</h2>
+  {% if history %}<form method="post" action="/jobs/clear" onsubmit='return confirm("Delete all finished, failed and cancelled jobs?")'><button class="small">Delete all</button></form>{% endif %}</div>
+<table class="list" style="margin-top:.6rem">
+  <tr><th>Job</th><th>What</th><th>For</th><th>Status</th><th>Time</th><th></th></tr>
+  {% for j in history %}
+  <tr><td class="small muted">{{ j.job_id }}</td>
+    <td>{{ j.label }}{% if j.error %}<div class="tiny" style="color:var(--bad)">{{ j.error }}</div>{% endif %}</td>
+    <td class="small">{{ j.target }}</td>
+    <td><span class="pill {{ j.status }}">{{ j.status }}</span></td>
+    <td class="small">{{ j.seconds|dur if j.seconds else '' }}</td>
+    <td><form method="post" action="/jobs/{{ j.job_id }}/delete"><button class="ghost small" title="Delete this job">✕</button></form></td></tr>
+  {% else %}<tr><td colspan="6" class="empty">No finished jobs.</td></tr>{% endfor %}
+</table>
+</div>
+{% endblock %}

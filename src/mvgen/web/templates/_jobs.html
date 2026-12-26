@@ -3,9 +3,12 @@
   <div class="job">
     {% if j.status == 'running' %}<span class="spinner"></span>{% else %}<span class="pill queued">waiting</span>{% endif %}
     <div><strong>{{ j.label }}</strong>{% if j.progress %} · <span>{{ j.progress }}</span>{% endif %}
-      {% if j.status == 'queued' %}<span class="small"> (starts when the job before it is done)</span>{% endif %}</div>
+      {% if j.cancel_requested %}<span class="small"> (stopping at its next step)</span>{% elif j.status == 'queued' %}<span class="small"> (starts when the job before it is done)</span>{% endif %}</div>
+    {% if not j.cancel_requested %}<form method="post" action="/jobs/{{ j.job_id }}/cancel" class="job-cancel" onsubmit='return confirm({{ (("Stop " if j.status == "running" else "Cancel ") ~ "“" ~ j.label ~ "”?")|tojson }})'>
+      <input type="hidden" name="next" value="{{ here }}"><button class="small">{{ 'Stop' if j.status == 'running' else 'Cancel' }}</button></form>{% endif %}
   </div>
   {% endfor %}
+  {% if jobs|length > 1 %}<div class="small"><a href="/jobs">See the whole queue →</a></div>{% endif %}
   {% for j in failed %}
   <div class="job failed"><strong>{{ j.label }} failed:</strong> <span>{{ j.error }}</span></div>
   {% endfor %}

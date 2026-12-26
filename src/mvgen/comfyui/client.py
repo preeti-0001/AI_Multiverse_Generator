@@ -145,7 +145,7 @@ class ComfyClient:
                 if status.get("completed", True):
                     return entry
             if time.monotonic() > deadline:
-                self.interrupt()
+                self.drop(prompt_id)
                 raise ComfyError(f"job {prompt_id} timed out after {timeout:.0f}s")
             time.sleep(self.cfg.poll_seconds)
 
@@ -157,11 +157,26 @@ class ComfyClient:
             except requests.RequestException:
                 pass
 
-    def interrupt(self) -> None:
+    def interrupt(self, prompt_id: str | None = None) -> None:
+        """Stop the running job. With a prompt_id, ComfyUI stops it only if that job is the one running."""
         try:
-            self.http.post(f"{self._url}/interrupt", timeout=10)
+            body = {"prompt_id": prompt_id} if prompt_id else None
+            self.http.post(f"{self._url}/interrupt", json=body, timeout=10)
         except requests.RequestException:
             pass
+
+    def drop(self, prompt_id: str) -> None:
+        """Stop one job of ours, whether it is running or still queued, without touching any other job."""
+        try:
+            r = self.http.get(f"{self._url}/queue", timeout=10)
+            r.raise_for_status()
+            running = {q[1] for q in r.json().get("queue_running", [])}
+        except (requests.RequestException, ValueError, LookupError, TypeError):
+            running = set()  # unknown: only remove it from the queue, never interrupt blindly
+        if prompt_id in running:
+            self.interrupt(prompt_id)
+        else:
+            self.cancel([prompt_id])
 
     def run(self, workflow: dict, timeout: float) -> list[dict]:
         """Submit and wait, resubmitting after a crash. Returns output file refs."""

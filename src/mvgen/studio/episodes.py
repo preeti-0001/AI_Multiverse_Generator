@@ -11,9 +11,11 @@ import logging
 import re
 from typing import TYPE_CHECKING
 
+from pydantic import Field, create_model
+
 from ..story.models import ContinuityFinding, SoftNotes
 from . import brief
-from .models import EpisodeOutline, SceneWriting, SuggestedEpisode
+from .models import EpisodeOutline, SceneOutline, SceneWriting, SuggestedEpisode
 from .stories import StepError, new_episode
 
 if TYPE_CHECKING:
@@ -67,7 +69,19 @@ def write_script(a: App, episode_id: str, note: str = "", scene: int | None = No
     if not cast or not places:
         raise StepError("the story needs an approved cast and setting first")
     a.guard.for_llm()
+    before = ep.get("status") or "planned"
+    if before == "scripting":  # left over from a job that died
+        before = "script_ready" if (ep.get("script") or {}).get("scenes") else "planned"
     a.store.update_episode(episode_id, {"status": "scripting"})
+    try:
+        _write(a, episode_id, ep, s, w, cast, places, relics, note, scene, progress)
+    except BaseException:
+        # Put the old status back, or the page shows "Writing the script…" for a job that has died.
+        a.store.update_episode(episode_id, {"status": before})
+        raise
+
+
+def _write(a: App, episode_id: str, ep, s, w, cast, places, relics, note: str, scene, progress) -> None:
     script = ep.get("script") or {}
     if scene is None:
         if script and not note:
@@ -117,7 +131,11 @@ def _outline(a: App, ep, s, w, cast, places, relics, note: str, previous: dict) 
                     probs.append(f"scene {k}: {ap.character_id} needs an outfit_id or a new outfit description")
         return probs
 
-    out = a.llm.structured(EpisodeOutline, a.prompts.render(
+    # The scene count goes into the JSON schema too: Ollama turns the schema into a grammar, so a small
+    # model cannot stop after one scene, which it does even when the prompt and the retry ask for more.
+    outline_model = create_model("EpisodeOutline", __base__=EpisodeOutline,
+                                 scenes=(list[SceneOutline], Field(min_length=lo, max_length=hi)))
+    out = a.llm.structured(outline_model, a.prompts.render(
         "episode_outline", n=ep["n"], title=(s.get("outline") or {}).get("title", ""), world=brief.world_brief(w),
         writing_rules=brief.writing_rules(w), outline=brief.outline_text(s.get("outline") or {}),
         recaps=recaps(a, s, ep["n"]), episode_title=ep["title"], episode_summary=ep.get("summary", ""),

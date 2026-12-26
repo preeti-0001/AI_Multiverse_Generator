@@ -433,8 +433,10 @@ class Store:
     def job(self, job_id: str) -> dict | None:
         return _clean(self.db.jobs.find_one({"job_id": job_id}))
 
-    def jobs(self, target: str | None = None, limit: int = 20) -> list[dict]:
-        q = {"target": target} if target else {}
+    def jobs(self, target: str | None = None, limit: int = 20, finished: bool = False) -> list[dict]:
+        q: dict = {"target": target} if target else {}
+        if finished:
+            q["status"] = {"$nin": ["queued", "running"]}
         return [_clean(d) for d in self.db.jobs.find(q).sort("job_id", DESCENDING).limit(limit)]
 
     def active_jobs(self, target: str | None = None) -> list[dict]:
@@ -446,6 +448,41 @@ class Store:
     def active_job(self, target: str) -> dict | None:
         jobs = self.active_jobs(target)
         return jobs[0] if jobs else None
+
+    def start_job(self, job_id: str) -> bool:
+        """Claim a queued job for the worker; False when it was cancelled while it waited."""
+        res = self.db.jobs.update_one({"job_id": job_id, "status": "queued"},
+                                      {"$set": {"status": "running", "started_at": now(), "updated_at": now()}})
+        return res.modified_count == 1
+
+    def cancel_job(self, job_id: str) -> str:
+        """Cancel a queued job, or ask a running one to stop at its next step.
+        Returns 'removed' (taken out of the queue), 'stopping', or the status of a job that is already over."""
+        res = self.db.jobs.update_one({"job_id": job_id, "status": "queued"},
+                                      {"$set": {"status": "cancelled", "error": "cancelled before it started",
+                                                "updated_at": now()}})
+        if res.modified_count:
+            return "removed"
+        res = self.db.jobs.update_one({"job_id": job_id, "status": "running"},
+                                      {"$set": {"cancel_requested": True, "updated_at": now()}})
+        if res.matched_count:
+            return "stopping"
+        job = self.job(job_id)
+        if not job:
+            raise KeyError(f"job {job_id} not found")
+        return job["status"]
+
+    def cancel_requested(self, job_id: str) -> bool:
+        return bool(self.db.jobs.find_one({"job_id": job_id, "cancel_requested": True}, {"_id": 1}))
+
+    def delete_job(self, job_id: str) -> None:
+        """Remove a finished, failed or cancelled job from the list (cancel an active one first)."""
+        job = self.job(job_id)
+        if not job:
+            raise KeyError(f"job {job_id} not found")
+        if job["status"] in ("queued", "running"):
+            raise ValueError("this job is still active: cancel it first")
+        self.db.jobs.delete_one({"job_id": job_id, "status": {"$nin": ["queued", "running"]}})
 
     def fail_stale_jobs(self) -> int:
         """Jobs left 'running' or 'queued' by a server that stopped: they will never finish."""

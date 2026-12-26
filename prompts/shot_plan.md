@@ -12,7 +12,9 @@ Dialogue lines (index: speaker, estimated seconds, text):
 $lines
 
 Rules:
-- Every dialogue line index appears in exactly one shot, in order.
+- Use at most $max_shots shots in total, the establishing shot included.
+- Every dialogue line index appears in exactly one shot, in order. A shot may hold several consecutive
+  lines: when there are more lines than shots, group neighbouring lines into one shot.
 - character_id is one ID from the characters above, or an empty string for no character.
 - Start with an establishing or wide shot of the location.
 - Prefer shots where the speaker is seen from behind, from a distance, or off-screen; avoid close-ups of talking mouths.

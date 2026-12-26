@@ -5,7 +5,7 @@ from typing import Any
 
 
 SKIP_KEYS = {"name_key", "created_at", "updated_at", "images", "image_location", "canon_status",
-             "created_by_story", "voice_reference", "checkpoint", "source"}
+             "created_by_story", "voice_reference", "voice_preview", "checkpoint", "source"}
 
 
 def compact(row: dict[str, Any], skip: set[str] = SKIP_KEYS) -> str:

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import random
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -24,11 +25,13 @@ from ..llm.ollama import OllamaClient
 from ..llm.prompts import PromptLibrary
 from ..store import Store
 from . import context as kbctx
-from .models import Scene, SceneShots, Screenplay, ShotBoard, ShotDraftList
+from .models import Scene, SceneShots, Screenplay, ShotBoard, ShotDraft, ShotDraftList
 
 if TYPE_CHECKING:
     from ..comfyui.client import ComfyClient
     from ..comfyui.workflows import WorkflowLibrary
+
+log = logging.getLogger(__name__)
 
 NARRATOR = "NARRATOR"
 NO_REVISION = "(none)"
@@ -238,8 +241,8 @@ def stage_shot_plan(ctx: StoryContext) -> None:
 
         def validate(dl: ShotDraftList, _chars=frozenset(scene.character_ids), _n=n) -> list[str]:
             p = []
-            if not 1 <= len(dl.shots) <= cfg.max_shots_per_scene:
-                p.append(f"use between 1 and {cfg.max_shots_per_scene} shots, not {len(dl.shots)}")
+            if not dl.shots:  # too many is fixed afterwards by merging neighbours (fit_shot_count)
+                p.append("use at least 1 shot")
             used: list[int] = []
             for k, s in enumerate(dl.shots, start=1):
                 if s.character_id and s.character_id not in _chars:
@@ -264,8 +267,32 @@ def stage_shot_plan(ctx: StoryContext) -> None:
             min_seconds=cfg.min_seconds, max_seconds=cfg.max_seconds,
             revision=ctx.revision("shot_plan", scene.scene_id, previous=prev_by_scene.get(scene.scene_id)),
         ), validate=validate)
-        out.append(SceneShots(scene_id=scene.scene_id, shots=drafts.shots))
+        shots = fit_shot_count(drafts.shots, cfg.max_shots_per_scene)
+        if len(shots) < len(drafts.shots):
+            log.info("%s: merged %s shots into %s", scene.scene_id, len(drafts.shots), len(shots))
+        out.append(SceneShots(scene_id=scene.scene_id, shots=shots))
     ctx.write_json("shot_plan.json", ShotBoard(scenes=out))
+
+
+def fit_shot_count(shots: list[ShotDraft], limit: int) -> list[ShotDraft]:
+    """Merge neighbouring shots until there are at most `limit`. The pair merged is the shortest, preferring
+    two shots of the same character, and the opening establishing shot is kept on its own while possible.
+    Durations are estimates anyway: the `shots` stage stretches each shot to fit its recorded lines."""
+    shots = list(shots)
+    limit = max(1, limit)
+    while len(shots) > limit:
+        start = 1 if len(shots) > 2 else 0
+        i = min(range(start, len(shots) - 1), key=lambda j: (
+            shots[j].character_id != shots[j + 1].character_id,
+            shots[j].duration_seconds + shots[j + 1].duration_seconds))
+        a, b = shots[i], shots[i + 1]
+        shots[i:i + 2] = [a.model_copy(update={
+            "line_indexes": a.line_indexes + b.line_indexes,
+            "duration_seconds": a.duration_seconds + b.duration_seconds,
+            "key_moment": a.key_moment or b.key_moment,
+            "character_id": a.character_id or b.character_id,
+        })]
+    return shots
 
 
 def json_dumps(obj) -> str:

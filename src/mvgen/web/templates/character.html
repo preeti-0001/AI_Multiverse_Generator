@@ -2,6 +2,18 @@
 {% import "_macros.html" as m %}
 {% block title %}{{ c.name }} · {{ w.name }}{% endblock %}
 {% block body %}
+{% macro redraw_form(target, label, note, description=None) %}
+<details class="edit"><summary>↻ Redraw {{ label }}</summary><div class="inner">
+  <form method="post" action="/characters/{{ c.character_id }}">
+    <input type="hidden" name="target" value="{{ target }}">
+    {% if description is not none %}<label class="small">Clothing</label><textarea name="description" rows="2">{{ description }}</textarea>{% endif %}
+    <label class="small">Fix (added to the prompt)</label>
+    <input name="note" value="{{ note or '' }}" placeholder="e.g. short silver hair, green eyes, scar over left eye">
+    <label class="small"><input type="checkbox" name="same_seed" value="1"> keep the same variation (only the fix changes)</label>
+    <p><button name="action" value="redraw">Redraw</button></p>
+  </form>
+</div></details>
+{% endmacro %}
 {% set imgs = c.images or {} %}
 {% set locked = (c.identity or {}).locked %}
 <p class="crumbs"><a href="/">Worlds</a> / <a href="/worlds/{{ w.world_id }}?tab=characters">{{ w.name }}</a> / {{ c.name }}</p>
@@ -22,19 +34,60 @@
   <div class="stack">
     <div class="cols">
       {% for key, label in [('portrait_face', 'Face'), ('front', 'Full body')] %}
-      <figure style="margin:0">{% if imgs.get(key) is present %}<img class="portrait" src="{{ imgs[key]|media }}" alt="{{ label }}">{% else %}<div class="panel tint">{{ label }}: not drawn yet</div>{% endif %}<figcaption class="small muted">{{ label }}</figcaption></figure>
+      {% set spec = (c.design or {}).get(key) or {} %}
+      <figure style="margin:0">{% if imgs.get(key) is present %}<img class="portrait" src="{{ imgs[key]|media }}" alt="{{ label }}">{% else %}<div class="panel tint">{{ label }}: not drawn yet</div>{% endif %}<figcaption class="small muted">{{ label }}{% if spec.note %} · fix: {{ spec.note }}{% endif %}</figcaption>
+        {% if locked %}<p class="small muted">Face locked: unlock to redraw.</p>
+        {% else %}{{ redraw_form(key, label, spec.note) }}{% endif %}</figure>
       {% endfor %}
     </div>
     <div class="panel">
       <h2>Wardrobe</h2>
-      <p class="small muted">Each outfit has one picture; every shot of {{ c.name }} in that outfit follows it.</p>
+      <p class="small muted">Each outfit has one picture; every shot of {{ c.name }} in that outfit follows it. Use “Redraw” under any picture to fix just that one.</p>
       <div class="wardrobe">
         {% for o in c.wardrobe or [] %}
         <figure>{% if o.image is present %}<img src="{{ o.image|media }}" alt="{{ o.name }}">{% else %}<div class="ph">not drawn yet</div>{% endif %}
-          <figcaption><strong>{{ o.name }}</strong><br><span class="muted">{{ o.description }}</span></figcaption></figure>
+          <figcaption><strong>{{ o.name }}</strong><br><span class="muted">{{ o.description }}</span>{% if o.note %}<br><span class="muted">fix: {{ o.note }}</span>{% endif %}</figcaption>
+          {{ redraw_form(o.outfit_id, o.name, o.note, o.description) }}</figure>
         {% endfor %}
       </div>
       <form method="post" action="/characters/{{ c.character_id }}" class="ask"><input name="o-name" placeholder="new outfit name" style="max-width:12rem"><input name="o-description" placeholder="clothing only, e.g. a long grey wool coat and boots"><button name="action" value="outfit">＋ Add</button></form>
+    </div>
+    {% set vref = c.voice_reference or {} %}
+    {% set has_voice = vref.path is present %}
+    <div class="panel" id="voice">
+      <h2>Voice</h2>
+      <p class="small muted">Every line {{ c.name }} speaks, in every story, is spoken in this voice. A new voice is used from the next render.</p>
+      {% if has_voice %}
+      <p class="small"><strong>{{ 'Uploaded recording' if vref.source == 'uploaded' else 'Designed voice' }}</strong>{% if vref.source != 'uploaded' and vref.description %} · “{{ vref.description }}”{% endif %}</p>
+      <audio controls preload="none" src="{{ vref.path|media }}" style="width:100%"></audio>
+      <p class="small muted">“{{ vref.text }}”</p>
+      <form method="post" action="/characters/{{ c.character_id }}#voice" class="ask">
+        <input name="voice-line" placeholder="type a line to hear it in {{ c.name }}'s voice" value="{{ (c.voice_preview or {}).text or '' }}">
+        <button name="action" value="voice-preview">▶ Hear it</button>
+      </form>
+      {% if (c.voice_preview or {}).path is present %}
+      <audio controls preload="none" src="{{ c.voice_preview.path|media }}" style="width:100%"></audio>
+      {% endif %}
+      {% else %}
+      <div class="panel tint small">No voice yet. Design one from a description, or upload a recording.{% if not settings_tts %} (Speech is turned off in the settings, so episodes use timed subtitles only.){% endif %}</div>
+      {% endif %}
+      <details class="edit"{% if not has_voice %} open{% endif %}><summary>{{ '↻ New voice from a description' if has_voice else 'Design a voice from a description' }}</summary><div class="inner">
+        <form method="post" action="/characters/{{ c.character_id }}#voice">
+          <label class="small">How they sound</label>
+          <textarea name="voice-description" rows="2" placeholder="e.g. a young woman, quick and bright, slight rasp">{{ vref.description if vref.source == 'designed' and vref.description else c.voice }}</textarea>
+          {% if has_voice %}<label class="small"><input type="checkbox" name="voice-new" value="1" checked> try a different variation</label>{% endif %}
+          <p><button name="action" value="voice-design">Design voice</button></p>
+        </form>
+      </div></details>
+      <details class="edit"><summary>⇪ Upload a recording</summary><div class="inner">
+        <form method="post" action="/characters/{{ c.character_id }}#voice" enctype="multipart/form-data">
+          <label class="small">Audio file (5–15 seconds of one clear voice; wav, mp3, flac, ogg or m4a)</label>
+          <input type="file" name="voice-file" accept="audio/*,.flac,.wav,.mp3,.ogg,.m4a" required>
+          <label class="small">Exactly what is said in it</label>
+          <textarea name="voice-transcript" rows="2" required></textarea>
+          <p><button name="action" value="voice-upload">Upload</button></p>
+        </form>
+      </div></details>
     </div>
     <div class="panel">
       <h2>Profile</h2>
@@ -56,7 +109,6 @@
       <ul class="clean">{% for s in appears %}<li><a href="/stories/{{ s.story_id }}">{{ s.title or s.story_id }}</a></li>{% else %}<li class="empty">Not in a story yet.</li>{% endfor %}</ul></div>
     <div class="panel"><h2>What happened to them</h2>
       <ul class="clean">{% for e in events %}<li><span class="pill">{{ e.kind }}</span> {{ e.detail }}</li>{% else %}<li class="empty">Nothing recorded yet.</li>{% endfor %}</ul></div>
-    {% if c.voice_reference %}<div class="panel"><h2>Voice</h2>{% if c.voice_reference.path is present %}<audio controls src="{{ c.voice_reference.path|media }}" style="width:100%"></audio>{% endif %}</div>{% endif %}
   </div>
 </div>
 {% endblock %}

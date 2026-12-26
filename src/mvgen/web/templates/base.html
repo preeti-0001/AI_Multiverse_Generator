@@ -13,6 +13,7 @@
     <a class="brand" href="/">Multiverse <span>Studio</span></a>
     <nav>
       <a href="/">Worlds</a>
+      <a href="/jobs">Jobs</a>
       <a href="/logs">Logs</a>
     </nav>
     <span class="meta">{{ llm_note }}{% if profile %} · profile {{ profile }}{% endif %}</span>
@@ -20,7 +21,7 @@
   <main>
     {% if msg %}<div class="flash ok">{{ msg }}</div>{% endif %}
     {% if err %}<div class="flash bad">{{ err }}</div>{% endif %}
-    <div id="jobs" hx-get="/jobs/panel?targets={{ targets or '' }}&had=0" hx-trigger="load" hx-swap="outerHTML"></div>
+    {% if not no_jobs_panel %}<div id="jobs" hx-get="/jobs/panel?targets={{ targets or '' }}&had=0" hx-trigger="load" hx-swap="outerHTML"></div>{% endif %}
     {% block body %}{% endblock %}
   </main>
 </body>

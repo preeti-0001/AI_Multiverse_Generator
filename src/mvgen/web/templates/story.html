@@ -8,9 +8,19 @@
 <section class="hero">
   <div style="flex:1;min-width:300px"><h1>{{ s.title or 'A new story' }}</h1>
     <p class="lead">{{ o.logline or s.idea }}</p></div>
+  <div class="hero-side">
   <form method="post" action="/stories/{{ s.story_id }}/quick" class="row">
     <label class="inline" title="accept every step automatically"><input type="checkbox" name="quick" value="1" {% if s.quick %}checked{% endif %} onchange="this.form.submit()"> Quick mode</label>
   </form>
+  <details class="edit danger"><summary>🗑 Delete story</summary><div class="inner">
+    <form method="post" action="/stories/{{ s.story_id }}/delete"
+          onsubmit="return confirm('Delete this story{% if episodes %} and its {{ episodes|length }} episode(s), with their scripts and videos{% endif %}?' + (this.forget.checked ? ' The characters, places and artifacts it added (and no other story uses) will be deleted too.' : '') + ' This cannot be undone.')">
+      <label class="small inline"><input type="checkbox" name="forget" value="1"> also delete the characters, places &amp; artifacts it added to the world</label>
+      <p class="small muted">Anything another story uses is kept. Without the box, they stay in {{ w.name }} for other stories.</p>
+      <button class="danger" name="action" value="delete">Delete story</button>
+    </form>
+  </div></details>
+  </div>
 </section>
 
 <nav class="stepper">
@@ -66,6 +76,16 @@
     <div class="card-body"><strong>{{ c.name }}</strong><p>{{ c.story_role or c.role }}</p></div></a>
   {% endfor %}
 </div>
+{% if redesign_names %}
+<form method="post" action="/stories/{{ s.story_id }}/rewrite" class="bar"
+      onsubmit='return confirm({{ ("Redesign " ~ redesign_names|join(", ") ~ "? Their look, personality, history and outfits are designed again and their pictures redrawn. Names, places, artifacts and episodes stay; renders redo what the new look changes.")|tojson }})'>
+  <input type="hidden" name="step" value="cast">
+  <div><p class="small muted" style="margin:0">Rewriting redesigns only this story's own characters ({{ redesign_names|join(', ') }}) and keeps them in {{ w.name }} for future stories.
+    {% if redesign_kept %}Left as they are: {{ redesign_kept|join(', ') }}.{% endif %}</p></div>
+  <div class="actions"><input name="note" placeholder="What should be different? (optional)" style="max-width:22rem">
+    <button name="action" value="rewrite">↻ Rewrite cast</button></div>
+</form>
+{% else %}<p class="small muted">Every character in this cast also belongs to the world or another story; open a character to change it.</p>{% endif %}
 {% elif not s.cast_proposal %}
 <div class="panel tint"><div class="row"><span class="spinner"></span><strong>Choosing the cast…</strong> Existing characters of {{ w.name }} are considered first.</div></div>
 {% else %}
@@ -153,6 +173,12 @@
   <div class="stack">{% if map_svg %}<div class="mapwrap">{{ map_svg|safe }}</div>{% endif %}
     <div class="panel"><h3>Artifacts</h3><ul class="clean">{% for r in relics %}<li><strong>{{ r.name }}</strong> — <span class="small">{{ r.description }}</span></li>{% else %}<li class="empty">none</li>{% endfor %}</ul></div></div>
 </div>
+<form method="post" action="/stories/{{ s.story_id }}/rewrite" class="bar"
+      onsubmit="return confirm('Rewrite the places and artifacts? The places and artifacts this story added to the world (and no other story uses) will be deleted with their pictures{% if episodes %}, and all {{ episodes|length }} episode(s) with their scripts and videos{% endif %}.')">
+  <input type="hidden" name="step" value="setting">
+  <div class="actions"><input name="note" placeholder="What should be different? (optional)" style="max-width:22rem">
+    <button name="action" value="rewrite">↻ Rewrite places & artifacts</button></div>
+</form>
 {% elif not s.setting_proposal %}
 <div class="panel tint"><div class="row"><span class="spinner"></span><strong>Choosing places and artifacts…</strong> Existing places are reused whenever they fit.</div></div>
 {% else %}

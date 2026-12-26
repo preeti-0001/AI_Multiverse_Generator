@@ -11,7 +11,7 @@ import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
@@ -22,7 +22,7 @@ from ..app import App
 from ..service import Studio, stage_names
 from ..store import Busy, IdentityLocked
 from ..story import review, runner
-from ..studio import episodes, mapsvg, presets, stories, worlds
+from ..studio import episodes, mapsvg, presets, stories, voices, worlds
 from ..studio.stories import StepError
 
 log = logging.getLogger(__name__)
@@ -163,6 +163,9 @@ def create_app(a: App) -> FastAPI:
             url += f"{sep}err={quote(err)}"
         return RedirectResponse(url, status_code=303)
 
+    def voice_ready(c: dict) -> bool:
+        return present((c.get("voice_reference") or {}).get("path"))
+
     def need(doc: dict | None, what: str) -> dict:
         if not doc:
             raise HTTPException(404, f"{what} not found")
@@ -179,11 +182,48 @@ def create_app(a: App) -> FastAPI:
                 last = store.jobs(t, limit=1)
                 if last and last[0]["status"] == "failed" and not active:
                     failed.append(last[0])
+        cur = urlsplit(request.headers.get("HX-Current-URL", ""))
+        here = (cur.path or "/") + (f"?{cur.query}" if cur.query else "")
         resp = templates.TemplateResponse(request, "_jobs.html", {"jobs": active, "failed": failed,
-                                                                   "targets": targets})
+                                                                   "targets": targets, "here": here})
         if had and not active:
             resp.headers["HX-Refresh"] = "true"
         return resp
+
+    # ---- jobs page: the queue, with cancel and delete ------------------------------------------
+    def back_to(form, default: str = "/jobs") -> str:
+        nxt = str(form.get("next") or "")
+        return nxt if nxt.startswith("/") and not nxt.startswith("//") else default
+
+    @web.get("/jobs", response_class=HTMLResponse)
+    def jobs_page(request: Request):
+        return page(request, "jobs.html", active=store.active_jobs(), history=store.jobs(limit=50, finished=True),
+                    no_jobs_panel=True)
+
+    @web.post("/jobs/{job_id}/cancel")
+    async def cancel_job(job_id: str, request: Request):
+        url = back_to(await request.form())
+        try:
+            state = studio.cancel(job_id)
+        except KeyError as exc:
+            return back(url, err=str(exc))
+        msgs = {"removed": "Job removed from the queue.",
+                "stopping": "Stopping the job: it ends at its next step."}
+        return back(url, msg=msgs.get(state, f"That job is already {state}."))
+
+    @web.post("/jobs/{job_id}/delete")
+    async def delete_job(job_id: str, request: Request):
+        url = back_to(await request.form())
+        try:
+            store.delete_job(job_id)
+        except (KeyError, ValueError) as exc:
+            return back(url, err=str(exc))
+        return back(url, msg="Job deleted.")
+
+    @web.post("/jobs/clear")
+    async def clear_jobs(request: Request):
+        n = store.db.jobs.delete_many({"status": {"$nin": ["queued", "running"]}}).deleted_count
+        return back("/jobs", msg=f"Deleted {n} finished job(s).")
 
     # ---- worlds ---------------------------------------------------------------------------
     @web.get("/", response_class=HTMLResponse)
@@ -321,7 +361,8 @@ def create_app(a: App) -> FastAPI:
         for l in c.get("linked_to") or []:
             links.append(("to", store.character(l["character_id"]), l["kind"]))
         return page(request, "character.html", c=c, w=w, appears=appears, links=links, targets=character_id,
-                    events=store.events(character_ids=[character_id], limit=50))
+                    events=store.events(character_ids=[character_id], limit=50),
+                    settings_tts=settings.audio.tts_enabled)
 
     @web.post("/characters/{character_id}")
     async def character_edit(request: Request, character_id: str):
@@ -332,9 +373,43 @@ def create_app(a: App) -> FastAPI:
             if action == "draw":
                 studio.draw_character(character_id, force=bool(form.get("force")))
                 return back(f"/characters/{character_id}", msg="Drawing…")
+            if action == "redraw":
+                target = (form.get("target") or "").strip()
+                outfit_ids = {o["outfit_id"] for o in c.get("wardrobe") or []}
+                if target not in ("portrait_face", "front") and target not in outfit_ids:
+                    raise ValueError("choose a picture to redraw")
+                if target in ("portrait_face", "front") and (c.get("identity") or {}).get("locked"):
+                    raise ValueError(f"{c['name']}'s face is locked; unlock it to redraw the face or full body")
+                desc = (form.get("description") or "").strip()
+                if target in outfit_ids and desc:
+                    wardrobe = c.get("wardrobe") or []
+                    for o in wardrobe:
+                        if o["outfit_id"] == target:
+                            o["description"] = desc
+                    store.update("characters", character_id, {"wardrobe": wardrobe})
+                studio.redraw_character_image(character_id, target, note=form.get("note") or "",
+                                              new_seed=not form.get("same_seed"))
+                return back(f"/characters/{character_id}", msg="Redrawing that picture…")
             if action == "unlock":
                 store.unlock_character(character_id)
                 return back(f"/characters/{character_id}", msg="Unlocked: the next drawing will show a new face.")
+            if action == "voice-design":
+                studio.design_voice(character_id, form.get("voice-description") or "",
+                                    new_seed=bool(form.get("voice-new")))
+                return back(f"/characters/{character_id}", msg="Designing the voice…")
+            if action == "voice-upload":
+                f = form.get("voice-file")
+                if f is None or isinstance(f, str) or not f.filename:
+                    raise ValueError("choose an audio file to upload")
+                voices.upload(a, character_id, f.filename, await f.read(), form.get("voice-transcript") or "")
+                return back(f"/characters/{character_id}", msg="Voice uploaded.")
+            if action == "voice-preview":
+                if not voice_ready(c):
+                    raise ValueError(f"{c['name']} has no voice yet; design or upload one first")
+                if not (form.get("voice-line") or "").strip():
+                    raise ValueError("type a line to hear")
+                studio.preview_voice(character_id, form.get("voice-line") or "")
+                return back(f"/characters/{character_id}", msg="Speaking the line…")
             if action == "outfit":
                 name, desc = (form.get("o-name") or "").strip(), (form.get("o-description") or "").strip()
                 if not desc:
@@ -395,7 +470,9 @@ def create_app(a: App) -> FastAPI:
         for c in other_chars:
             c["world_name"] = (store.world(c["world_id"]) or {}).get("name", "")
         chosen_ids = {p.get("place_id") for p in prop.get("places", [])}
+        own_ids, kept = stories.cast_to_redesign(a, s) if s.get("cast") else ([], [])
         return page(request, "story.html", s=s, w=w, step=step, cast=cast, prop=prop,
+                    redesign_names=[c["name"] for c in cast if c.get("character_id") in own_ids], redesign_kept=kept,
                     chosen_places=[p for p in chosen if p],
                     relics=store.find("relics", {"relic_id": {"$in": setting.get("relics", [])}}),
                     world_chars=world_chars, other_chars=other_chars,
@@ -404,6 +481,31 @@ def create_app(a: App) -> FastAPI:
                     world_relics=store.find("relics", {"world_id": s["world_id"]}),
                     episodes=store.episodes(story_id), targets=story_id,
                     map_svg=mapsvg.render(w, [p for p in chosen if p]) if chosen else "")
+
+    @web.post("/stories/{story_id}/delete")
+    async def story_delete(request: Request, story_id: str):
+        s = need(store.story(story_id), "story")
+        form = await request.form()
+        try:
+            wid = studio.delete_story(story_id, forget=bool(form.get("forget")))
+        except ACTION_ERRORS as exc:
+            return back(f"/stories/{story_id}", err=str(exc))
+        return back(f"/worlds/{wid}?tab=stories", msg=f"Deleted the story “{s.get('title') or 'untitled'}”.")
+
+    @web.post("/stories/{story_id}/rewrite")
+    async def story_rewrite(request: Request, story_id: str):
+        need(store.story(story_id), "story")
+        form = await request.form()
+        step = form.get("step", "")
+        try:
+            removed = studio.rewrite_story(story_id, step, form.get("note", ""))
+        except ACTION_ERRORS as exc:
+            return back(f"/stories/{story_id}?step={step}", err=str(exc))
+        if step == "cast":
+            msg = "Redesigning the cast… The places, artifacts and episodes stay as they are."
+        else:
+            msg = "Rewriting the places and artifacts…" + (f" {len(removed)} episode(s) removed." if removed else "")
+        return back(f"/stories/{story_id}?step={step}", msg=msg)
 
     @web.post("/stories/{story_id}/outline")
     async def story_outline(request: Request, story_id: str):
@@ -536,7 +638,11 @@ def create_app(a: App) -> FastAPI:
                                                                   (ep.get("script") or {}).get("scenes", [])}
         places = {pid: store.place(pid) for pid in pids if pid}
         render = studio.render_status(episode_id) if store.stage_run(episode_id, "import") else None
-        return page(request, "episode.html", ep=ep, s=s, w=w, chars={k: v for k, v in chars.items() if v},
+        # The spinner shows only while a script job is queued or running: a status left at "scripting"
+        # by a job that failed must not hide the "Write the script" button.
+        writing = any(j["kind"] == "script" for j in store.active_jobs(episode_id))
+        return page(request, "episode.html", ep=ep, s=s, w=w, writing=writing,
+                    chars={k: v for k, v in chars.items() if v},
                     places={k: v for k, v in places.items() if v}, render=render, targets=episode_id,
                     siblings=store.episodes(ep["story_id"]))
 

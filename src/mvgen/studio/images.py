@@ -8,10 +8,11 @@ Every function draws only what is missing, unless `force` is given.
 from __future__ import annotations
 
 import logging
+import random
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from ..story.media import _first, image_job, identity_prompt, identity_seed, run_jobs, world_image
+from ..story.media import _first, image_job, identity_seed, run_jobs, world_image
 from ..story.stages import StoryContext, stable_seed
 
 if TYPE_CHECKING:
@@ -93,13 +94,59 @@ def _char_folder(a: App, cid: str) -> Path:
     return a.settings.path("library") / "characters" / cid
 
 
-def character(a: App, character_id: str, force: bool = False) -> dict:
-    """Front view (in the everyday outfit) and face portrait. A locked character is never redrawn."""
+DESIGN_KEYS = ("front", "portrait_face")
+
+
+def _tweak(spec: dict | None, default_seed: int) -> tuple[int, str]:
+    """(seed, fix words) for one design image: set by a manual redraw, else the identity seed."""
+    spec = spec or {}
+    return int(spec.get("seed") or default_seed), _esc((spec.get("note") or "").strip())
+
+
+def _esc(text: str) -> str:
+    """ComfyUI reads (words:1.2) as weighting: brackets in stored text must be literal."""
+    return text.replace("(", r"\(").replace(")", r"\)")
+
+
+def _who(c: dict) -> str:
+    """Who to draw, for the design pictures: age, gender, species and the fixed face/body words.
+    No name: the image model doesn't know it, and a title in it ("Queen ...") only adds a crown."""
+    person = " ".join(str(x) for x in (f"{c['age']}-year-old" if c.get("age") else "", c.get("gender", ""),
+                                       c.get("species", "")) if x)
+    return ", ".join(x for x in (person, _esc(c.get("appearance", ""))) if x)
+
+
+def body_prompt(c: dict, clothes: str, note: str = "") -> str:
+    """A full-body reference picture: the framing first (SDXL weighs the first words most), then the
+    fix asked for, then the clothes (weighted up so they win over the art style), then face and body."""
+    return ", ".join(x for x in (
+        "(full body shot, head to toe:1.3), one person standing, front view, centered, whole figure in frame, "
+        "(feet and shoes visible:1.2), arms relaxed, " + PLAIN_BG,
+        note,
+        f"(wearing {_esc(clothes)}:1.15)",
+        _who(c),
+    ) if x)
+
+
+def face_prompt(c: dict, note: str = "") -> str:
+    return ", ".join(x for x in (
+        f"close-up portrait of the face, head and shoulders, looking at the viewer, {PLAIN_BG}", note, _who(c),
+    ) if x)
+
+
+def character(a: App, character_id: str, force: bool = False, only: str | None = None) -> dict:
+    """Front view (in the everyday outfit) and face portrait. A locked character is never redrawn.
+
+    `only` ("front" or "portrait_face") draws just that image; otherwise a new front view also
+    brings a new face portrait drawn from it."""
     c = a.store.character(character_id)
     images = dict(c.get("images") or {})
     locked = (c.get("identity") or {}).get("locked")
     folder = _char_folder(a, character_id)
-    need = [k for k in ("front", "portrait_face") if force or not _exists(a, images.get(k))]
+    keys = (only,) if only else DESIGN_KEYS
+    need = [k for k in keys if force or not _exists(a, images.get(k))]
+    if not only and "front" in need and "portrait_face" not in need:
+        need.append("portrait_face")
     if not need:
         return images
     if locked:
@@ -110,21 +157,26 @@ def character(a: App, character_id: str, force: bool = False) -> dict:
     w = a.store.world(w["world_id"])
     ctx = _ctx(a, w, character_id)
     a.guard.for_comfyui()
-    who, seed = identity_prompt(c), identity_seed(c)
+    base_seed = identity_seed(c)
+    ic = a.settings.image
+    design = c.get("design") or {}
     wardrobe = c.get("wardrobe") or []
     clothes = wardrobe[0]["description"] if wardrobe else "simple everyday clothes"
     if "front" in need:
+        seed, note = _tweak(design.get("front"), base_seed)
         dest = folder / "front.png"
-        world_image(ctx, w, f"{who}, wearing {clothes}, full body, front view, standing straight, arms relaxed, "
-                    f"facing the viewer, {PLAIN_BG}", seed, _portrait(a), dest)
+        world_image(ctx, w, body_prompt(c, clothes, note), seed, _portrait(a), dest, design=True,
+                    extra_negative=ic.full_body_negative)
         images["front"] = ctx.rel(dest)
-    if "portrait_face" in need or "front" in need:
+    if "portrait_face" in need:
+        seed, note = _tweak(design.get("portrait_face"), base_seed)
         dest = folder / "portrait_face.png"
-        world_image(ctx, w, f"{who}, close-up portrait of the face, head and shoulders, looking at the viewer, "
-                    f"{PLAIN_BG}", seed, _portrait(a), dest, character_ref=folder / "front.png")
+        front = folder / "front.png"
+        world_image(ctx, w, face_prompt(c, note), seed, _portrait(a), dest,
+                    character_ref=front if front.exists() else None, design=True)
         images["portrait_face"] = ctx.rel(dest)
     a.store.update_character(character_id, {"images": images}, unlocked=not locked)
-    if wardrobe and not wardrobe[0].get("image"):
+    if wardrobe and not wardrobe[0].get("image") and images.get("front"):
         wardrobe[0]["image"] = images["front"]   # the front view already shows the everyday outfit
         a.store.update("characters", character_id, {"wardrobe": wardrobe})
     return images
@@ -145,15 +197,18 @@ def outfits(a: App, character_id: str, outfit_ids: list[str] | None = None, forc
     w = a.store.world(c["world_id"])
     ctx = _ctx(a, w, character_id)
     a.guard.for_comfyui()
-    who, seed = identity_prompt(c), identity_seed(c)
+    base_seed, ic = identity_seed(c), a.settings.image
     front = a.settings.path_of(images["front"])
     face = a.settings.path_of(images["portrait_face"])
     jobs, dests = [], {}
     for o in todo:
+        seed, note = _tweak(o, base_seed)
         dest = folder / f"outfit_{o['outfit_id']}.png"
-        wf, values = image_job(ctx, w, f"{who}, wearing {o['description']}, full body, front view, standing, {PLAIN_BG}",
-                               seed, _portrait(a), f"mvgen/{character_id}/{o['outfit_id']}", character_ref=front,
-                               face_ref=face)
+        # the front view steers the body only lightly here, or its everyday clothes leak into every outfit
+        wf, values = image_job(ctx, w, body_prompt(c, o["description"], note), seed, _portrait(a),
+                               f"mvgen/{character_id}/{o['outfit_id']}", character_ref=front, face_ref=face,
+                               design=True, character_weight=ic.outfit_character_weight,
+                               extra_negative=ic.full_body_negative)
         jobs.append((o["outfit_id"], wf, values))
         dests[o["outfit_id"]] = dest
     n = 0
@@ -165,6 +220,49 @@ def outfits(a: App, character_id: str, outfit_ids: list[str] | None = None, forc
         a.store.update("characters", character_id, {"wardrobe": wardrobe})
         n += 1
     return n
+
+
+def redraw(a: App, character_id: str, target: str, note: str = "", new_seed: bool = True) -> None:
+    """Redraw one picture of a character: "portrait_face", "front" (full body) or an outfit id.
+
+    `note` is added to that picture's prompt (e.g. "short silver hair, scar over the left eye") and kept
+    for later redraws; `new_seed` picks a fresh variation, since the same seed and prompt give the same
+    picture. The face and full body can't change while the face is locked; outfits always can (they keep
+    the locked face through FaceID)."""
+    c = a.store.character(character_id)
+    seed = random.randrange(1, 2**31) if new_seed else None
+    if target in DESIGN_KEYS:
+        if (c.get("identity") or {}).get("locked"):
+            raise RuntimeError(f"{c['name']}'s face is locked; unlock it to redraw the {_LABELS[target]}")
+        design = dict(c.get("design") or {})
+        spec = dict(design.get(target) or {})
+        spec["note"] = note.strip()
+        if seed:
+            spec["seed"] = seed
+        design[target] = spec
+        a.store.update("characters", character_id, {"design": design})
+        character(a, character_id, force=True, only=target)
+        return
+    wardrobe = list(c.get("wardrobe") or [])
+    outfit = next((o for o in wardrobe if o["outfit_id"] == target), None)
+    if outfit is None:
+        raise ValueError(f"{c['name']} has no outfit {target}")
+    outfit["note"] = note.strip()
+    if seed:
+        outfit["seed"] = seed
+    a.store.update("characters", character_id, {"wardrobe": wardrobe})
+    outfits(a, character_id, [target], force=True)
+
+
+_LABELS = {"front": "full body", "portrait_face": "face"}
+
+
+def new_seeds(a: App, character_id: str) -> None:
+    """Fresh seeds for every design image (kept notes stay), so "redraw everything" gives new pictures."""
+    c = a.store.character(character_id)
+    design = {k: dict((c.get("design") or {}).get(k) or {}, seed=random.randrange(1, 2**31)) for k in DESIGN_KEYS}
+    wardrobe = [dict(o, seed=random.randrange(1, 2**31)) for o in c.get("wardrobe") or []]
+    a.store.update("characters", character_id, {"design": design, "wardrobe": wardrobe})
 
 
 def drop_character(a: App, character_id: str) -> None:

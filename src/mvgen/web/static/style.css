@@ -59,8 +59,9 @@ a.card:hover { text-decoration: none; transform: translateY(-2px); box-shadow: 0
 .pill { display: inline-block; font-size: .72rem; padding: .12rem .55rem; border-radius: 99px; background: #ebe7df; color: var(--muted); font-weight: 600; vertical-align: middle; white-space: nowrap; }
 .pill.ok, .pill.published, .pill.ready, .pill.done, .pill.script_approved, .pill.images_approved, .pill.video_approved { background: var(--ok-soft); color: var(--ok); }
 .pill.warn, .pill.draft, .pill.script_ready, .pill.waiting_images, .pill.waiting_video, .pill.stale, .pill.planned { background: var(--warn-soft); color: var(--warn); }
-.pill.bad, .pill.failed, .pill.error, .pill.dead { background: var(--bad-soft); color: var(--bad); }
+.pill.bad, .pill.failed, .pill.stopped, .pill.error, .pill.dead { background: var(--bad-soft); color: var(--bad); }
 .pill.run, .pill.running, .pill.rendering, .pill.scripting, .pill.queued { background: var(--accent-soft); color: var(--accent); }
+.pill.cancelled { background: #ebe7df; color: var(--muted); }
 .pill.locked { background: #e7eef8; color: #2f5d8a; }
 .chips { display: flex; flex-wrap: wrap; gap: .35rem; }
 .chip { display: inline-flex; align-items: center; gap: .4rem; padding: .2rem .6rem .2rem .2rem; border: 1px solid var(--line); border-radius: 99px; background: var(--panel); font-size: .84rem; color: inherit; }
@@ -75,6 +76,8 @@ a.card:hover { text-decoration: none; transform: translateY(-2px); box-shadow: 0
 .jobs { margin: 0 0 1rem; }
 .job { display: flex; align-items: center; gap: .8rem; padding: .7rem 1rem; border-radius: 10px; background: var(--accent-soft); color: #3f2566; margin-bottom: .5rem; }
 .job.failed { background: var(--bad-soft); color: var(--bad); }
+.job > div { flex: 1; }
+.job-cancel { margin: 0; }
 .spinner { width: 16px; height: 16px; border: 2.5px solid #c9b3ec; border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; flex: none; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
@@ -95,6 +98,7 @@ button:hover, .btn:hover { background: #f4f1ea; text-decoration: none; }
 button.primary, .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
 button.primary:hover, .btn.primary:hover { background: #5a3289; }
 button.ok { background: var(--ok); border-color: var(--ok); color: #fff; }
+button.danger { background: var(--bad); border-color: var(--bad); color: #fff; }
 button.ghost { background: transparent; border-color: transparent; color: var(--muted); padding: .3rem .5rem; }
 button.ghost:hover { color: var(--bad); background: var(--bad-soft); }
 button.small, .btn.small { padding: .3rem .65rem; font-size: .8rem; }
@@ -175,6 +179,10 @@ details.edit > summary { cursor: pointer; padding: .6rem 1.1rem; font-size: .86r
 details.edit > summary::-webkit-details-marker { display: none; }
 details.edit[open] > summary { border-bottom: 1px solid var(--line); }
 details.edit .inner { padding: .6rem 1.1rem 1.1rem; }
+.hero-side { display: flex; flex-direction: column; align-items: flex-end; gap: .4rem; }
+details.edit.danger { border: 1px solid var(--line); border-radius: 8px; max-width: 22rem; }
+details.edit.danger > summary { color: var(--bad); padding: .35rem .8rem; }
+details.edit.danger .inner { padding: .5rem .8rem .8rem; }
 .lrow { display: grid; grid-template-columns: auto 160px 1fr 120px auto; gap: .5rem; align-items: center; margin: .35rem 0; }
 @media (max-width: 800px) { .lrow { grid-template-columns: 1fr; } }
 
@@ -212,3 +220,6 @@ table.list th { background: var(--soft); font-size: .78rem; text-transform: uppe
 .stat span { color: var(--muted); font-size: .82rem; }
 .bar-h { height: 8px; background: #ebe7df; border-radius: 99px; overflow: hidden; }
 .bar-h i { display: block; height: 100%; background: var(--accent); }
+.wardrobe details.edit > summary, .cols figure details.edit > summary { padding: .4rem .55rem; font-size: .78rem; }
+.wardrobe details.edit .inner, .cols figure details.edit .inner { padding: .4rem .55rem .6rem; }
+.wardrobe details.edit textarea, .wardrobe details.edit input:not([type=checkbox]) { width: 100%; font-size: .8rem; }

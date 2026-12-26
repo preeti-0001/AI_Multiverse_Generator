@@ -183,7 +183,7 @@ class FakeLLM:
             return SettingProposal(places=places, relics=[RelicPick(relic_id="", name="Sealed Package",
                                                                     description="a parcel for a dead man",
                                                                     visual="brown paper, wax seal", owner="")])
-        if model is EpisodeOutline:
+        if issubclass(model, EpisodeOutline):
             lo = int(re.search(r"Between (\d+) and (\d+) scenes", text).group(1))
             places = re.findall(r"- (PLACE_\d+) ", _between(text, "Places this story uses:", "Important objects"))
             cast = re.findall(r"- (CHAR_\d+) ", _between(text, "Cast (with their outfits):", "Places this story"))
@@ -196,7 +196,7 @@ class FakeLLM:
                                           new_outfit_description="a hooded grey cloak")
                 scenes.append(SceneOutline(place_id=places[i % len(places)], time_of_day="night", characters=chars,
                                            summary=f"Scene {i + 1} happens.", ends_with="They hold the package."))
-            return EpisodeOutline(title="The Package", summary="Mira gets a package.", scenes=scenes)
+            return model(title="The Package", summary="Mira gets a package.", scenes=scenes)
         if model is SceneWriting:
             present = re.findall(r"- (CHAR_\d+) ", _between(text, "Who is in the scene:", "What happens"))
             speaker = self.speaker_override or present[0]

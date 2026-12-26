@@ -20,11 +20,15 @@ from .app import App
 from .store import Busy, now
 from .story import review, runner
 from .story.pipeline import STAGES
-from .studio import episodes, images, stories, worlds
+from .studio import episodes, images, stories, voices, worlds
 
 log = logging.getLogger(__name__)
 
 Progress = Callable[[str], None]
+
+
+class Cancelled(Exception):
+    """Raised from a job's progress callback once the job has been asked to stop."""
 
 
 class Studio:
@@ -49,13 +53,20 @@ class Studio:
         self._pool.submit(self._run, job_id, kind, target, label, fn)
         return job_id
 
+    def cancel(self, job_id: str) -> str:
+        """Cancel a queued job, or ask a running one to stop at its next step (see Store.cancel_job)."""
+        return self.store.cancel_job(job_id)
+
     def _run(self, job_id: str, kind: str, target: str, label: str, fn: Callable[[Progress], Any]) -> None:
         st = self.store
-        st.update_job(job_id, {"status": "running", "started_at": now()})
+        if not st.start_job(job_id):  # cancelled while it waited in the queue
+            return
         t0 = time.monotonic()
         hits0 = getattr(self.app.llm, "cache_hits", 0)
 
         def progress(text: str) -> None:
+            if st.cancel_requested(job_id):
+                raise Cancelled("stopped from the web page")
             st.update_job(job_id, {"progress": text})
 
         try:
@@ -67,6 +78,11 @@ class Studio:
                    cache_hits=getattr(self.app.llm, "cache_hits", 0) - hits0)
         except Exception as exc:  # report every failure on the page instead of losing it in a thread
             secs = time.monotonic() - t0
+            if st.cancel_requested(job_id):  # stopped on request (a stage may have wrapped Cancelled)
+                st.update_job(job_id, {"status": "cancelled", "error": "stopped before it finished",
+                                       "progress": "", "seconds": round(secs, 1)})
+                st.log("job", label, secs, target, ok=False, job=kind, error="cancelled")
+                return
             if not isinstance(exc, (stories.StepError, runner.StageFailed, Busy)):
                 log.exception("job %s (%s) failed", job_id, label)
             msg = str(exc) if isinstance(exc, (stories.StepError, runner.StageFailed)) else f"{type(exc).__name__}: {exc}"
@@ -123,11 +139,40 @@ class Studio:
         def fn(p: Progress) -> None:
             if force:
                 images.drop_character(self.app, character_id)
+                images.new_seeds(self.app, character_id)
             p(f"Drawing {c['name']}…")
             images.character(self.app, character_id)
             p(f"Drawing {c['name']}'s outfits…")
             images.outfits(self.app, character_id)
         return self.submit("draw", character_id, f"Draw {c['name']}", fn)
+
+    def redraw_character_image(self, character_id: str, target: str, note: str = "", new_seed: bool = True) -> str:
+        """Redraw one picture of a character: its face, full body, or one outfit (see images.redraw)."""
+        c = self.store.character(character_id)
+        what = {"portrait_face": "face", "front": "full body"}.get(target, f"outfit {target}")
+
+        def fn(p: Progress) -> None:
+            p(f"Redrawing {c['name']}'s {what}…")
+            images.redraw(self.app, character_id, target, note, new_seed)
+        return self.submit("draw", character_id, f"Redraw {c['name']}'s {what}", fn)
+
+    def design_voice(self, character_id: str, description: str = "", new_seed: bool = False) -> str:
+        """Design a character's voice from a description (see voices.design)."""
+        c = self.store.character(character_id)
+
+        def fn(p: Progress) -> None:
+            p(f"Designing {c['name']}'s voice…")
+            voices.design(self.app, character_id, description, new_seed)
+        return self.submit("voice", character_id, f"Design {c['name']}'s voice", fn)
+
+    def preview_voice(self, character_id: str, text: str) -> str:
+        """Speak one line in a character's voice, to listen to it (see voices.preview)."""
+        c = self.store.character(character_id)
+
+        def fn(p: Progress) -> None:
+            p(f"Speaking a line as {c['name']}…")
+            voices.preview(self.app, character_id, text)
+        return self.submit("voice", character_id, f"Hear {c['name']}'s voice", fn)
 
     # ---- stories -------------------------------------------------------------------------------
     def new_story(self, world_id: str, idea: str, episodes_n: int, minutes: float, quick: bool) -> str:
@@ -175,6 +220,39 @@ class Studio:
             self._draw_cast(story_id, s)
         elif step == "setting":
             self._draw_setting(story_id, s)
+
+    def delete_story(self, story_id: str, forget: bool = False) -> str:
+        """Delete a story (see stories.delete). Returns its world ID."""
+        return stories.delete(self.app, story_id, forget)
+
+    def rewrite_story(self, story_id: str, step: str, note: str = "") -> list[str]:
+        """Rewrite the cast (redesign its characters in place, see redesign_cast) or throw away the places
+        and artifacts and choose them anew (see stories.rewrite). Returns the removed episode IDs."""
+        if step == "cast":
+            self.redesign_cast(story_id, note)
+            return []
+        removed = stories.rewrite(self.app, story_id, step)
+        self.propose_setting(story_id, note)
+        return removed
+
+    def redesign_cast(self, story_id: str, note: str = "") -> str:
+        """Design the story's own characters again and redraw them; the setting, the episodes and
+        everyone else stay (see stories.redesign_cast)."""
+        s = self.store.story(story_id) or {}
+        if not (s.get("approvals") or {}).get("cast"):
+            raise stories.StepError("approve the cast first")
+        ids, _ = stories.cast_to_redesign(self.app, s)
+        if not ids:
+            raise stories.StepError("this story has no characters of its own to redesign; open a character to change it")
+        stories.ensure_idle(self.app, [story_id, *ids, *(e["episode_id"] for e in self.store.episodes(story_id))])
+
+        def fn(p: Progress) -> None:
+            for cid in stories.redesign_cast(self.app, story_id, note, progress=p):
+                c = self.store.character(cid)
+                p(f"Drawing {c['name']}…")
+                images.character(self.app, cid)
+                images.outfits(self.app, cid)
+        return self.submit("redesign", story_id, "Redesign the cast", fn)
 
     def _draw_cast(self, story_id: str, s: dict) -> None:
         ids = [m["character_id"] for m in s.get("cast") or []]
@@ -234,7 +312,11 @@ class Studio:
         ep = self.store.episode(episode_id)
 
         def fn(p: Progress) -> dict:
-            res = runner.run(self.app.story(episode_id), progress=p)
+            try:
+                res = runner.run(self.app.story(episode_id), progress=p)
+            except Cancelled:  # stopped between stages: don't leave the page saying "rendering"
+                self.store.update_episode(episode_id, {"status": "stopped", "stage": ""})
+                raise
             return {"ran": res.ran, "waiting_gate": res.waiting_gate, "finished": res.finished}
         return self.submit("render", episode_id, f"Render episode {ep['n']}: {ep['title']}", fn)
 

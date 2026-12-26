@@ -141,19 +141,30 @@ def _run_to_file(ctx: StoryContext, workflow: str, values: dict, dest: Path, tim
 def image_job(
     ctx: StoryContext, world: dict, prompt: str, seed: int, size: tuple[int, int], prefix: str,
     character_ref: Path | None = None, use_style: bool = True, face_ref: Path | None = None,
-    style_ref: Path | None = None,
+    style_ref: Path | None = None, design: bool = False, character_weight: float | None = None,
+    extra_negative: str = "",
 ) -> tuple[str, dict]:
     """Workflow and values for one image in the world's art style, optionally matched to a character:
     `character_ref` steers body and outfit, `face_ref` (a face portrait) steers the face through FaceID.
-    `style_ref` replaces the world's style image (a place's reference image, for keyframes there)."""
+    `style_ref` replaces the world's style image (a place's reference image, for keyframes there).
+
+    `design` is for a character's reference pictures (one person on a plain background): the art style
+    keeps its look words but loses its background/scenery/lens words, the world's style image (a wide
+    landscape) steers less so it can't paint its scenery and colours in, and cropping is pushed away."""
     from ..studio.presets import ART_STYLE_INDEX
 
     ic = ctx.settings.image
     style_rel = (world.get("images") or {}).get("style")
     style_path = style_ref if style_ref is not None and style_ref.exists() else (ctx.abs(style_rel) if style_rel else None)
     preset = ART_STYLE_INDEX.get((world.get("basics") or {}).get("art_style", ""))
-    positive = ", ".join(x for x in (world.get("visual_style", ""), prompt, ic.style_suffix) if x)
-    negative = ", ".join(x for x in (ic.negative, preset.negative if preset else "") if x)
+    visual = world.get("visual_style", "")
+    if design:
+        visual = design_style(visual)
+    # the subject comes first: SDXL reads the prompt in 77-token pieces and the first piece counts most
+    positive = ", ".join(x for x in (prompt, visual, ic.style_suffix) if x) if design else \
+        ", ".join(x for x in (visual, prompt, ic.style_suffix) if x)
+    negative = ", ".join(x for x in (ic.negative, preset.negative if preset else "",
+                                     ic.design_negative if design else "", extra_negative) if x)
     values: dict = {
         "checkpoint": world.get("checkpoint") or ic.checkpoint, "positive": positive,
         "negative": negative, "width": size[0], "height": size[1], "seed": seed,
@@ -162,10 +173,12 @@ def image_job(
     workflow = "image_plain"
     if ic.use_ipadapter and use_style and style_path and style_path.exists():
         workflow = "image_styled"
-        values.update(style_image=style_path, style_weight=ic.style_weight, ipadapter_preset=ic.ipadapter_preset)
+        values.update(style_image=style_path, style_weight=ic.design_style_weight if design else ic.style_weight,
+                      ipadapter_preset=ic.ipadapter_preset)
         if character_ref is not None and character_ref.exists():
             workflow = "image_styled_character"
-            values.update(character_image=character_ref, character_weight=ic.character_weight)
+            values.update(character_image=character_ref,
+                          character_weight=ic.character_weight if character_weight is None else character_weight)
             if ctx.settings.faceid_active and face_ref is not None and face_ref.exists():
                 workflow = "image_styled_face"
                 values.update(face_image=face_ref, face_weight=ic.faceid_weight, face_v2_weight=ic.faceid_v2_weight,
@@ -174,9 +187,21 @@ def image_job(
     return workflow, values
 
 
+# Art-style phrases that describe a scene rather than a look; dropped from a character's design pictures.
+_SCENE_WORDS = re.compile(r"background|scenery|landscape|environment|depth of field|bokeh|lens|establishing", re.I)
+
+
+def design_style(visual_style: str) -> str:
+    """The world's art style without its scene words, e.g. "anime key visual, clean cel shading,
+    detailed painted background" -> "anime key visual, clean cel shading"."""
+    return ", ".join(p.strip() for p in visual_style.split(",") if p.strip() and not _SCENE_WORDS.search(p))
+
+
 def world_image(ctx: StoryContext, world: dict, prompt: str, seed: int, size: tuple[int, int], dest: Path,
-                character_ref: Path | None = None, use_style: bool = True) -> Path:
-    wf, values = image_job(ctx, world, prompt, seed, size, f"mvgen/{ctx.story_id}/{dest.stem}", character_ref, use_style)
+                character_ref: Path | None = None, use_style: bool = True, design: bool = False,
+                extra_negative: str = "") -> Path:
+    wf, values = image_job(ctx, world, prompt, seed, size, f"mvgen/{ctx.story_id}/{dest.stem}", character_ref, use_style,
+                           design=design, extra_negative=extra_negative)
     dest.parent.mkdir(parents=True, exist_ok=True)
     return _run_to_file(ctx, wf, values, dest, ctx.settings.comfyui.image_timeout)
 
