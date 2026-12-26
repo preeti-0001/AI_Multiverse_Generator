@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% from "_macros.html" import pack %}
+{% block title %}{{ pl.name }} · {{ p.display_name }}{% endblock %}
+{% block body %}
+<p class="crumbs"><a href="/w/{{ p.id }}#places">{{ p.display_name }} / places</a></p>
+<div class="hero"><div><h1>{{ pl.name }}</h1><p class="lead">{{ pl.kind }}{% if pl.mood %} · {{ pl.mood }}{% endif %}</p></div></div>
+<div class="cols-2-1">
+  <div class="stack">
+    <div class="panel prose"><p>{{ pl.description }}</p>
+      {% if pl.visual %}<h3>What the camera sees</h3><p>{{ pl.visual }}</p>{% else %}<p class="flash warn">No visual description yet: add one below so the image prompt is useful.</p>{% endif %}
+    </div>
+    {% for pk in packs.place_packs(p, pl, aspect) %}<div class="panel">{{ pack(p, pl, pk) }}</div>{% endfor %}
+  </div>
+  <div class="panel tint">
+    <h3>Edit</h3>
+    <form method="post" action="/w/{{ p.id }}/p/{{ pl.id }}/edit" class="stack">
+      <label>Name <input name="name" value="{{ pl.name }}" required></label>
+      <label>Kind <input name="kind" value="{{ pl.kind }}"></label>
+      <label>Description <textarea name="description" rows="4">{{ pl.description }}</textarea></label>
+      <label>What the camera sees <textarea name="visual" rows="5">{{ pl.visual }}</textarea></label>
+      <label>Mood <input name="mood" value="{{ pl.mood }}"></label>
+      <button class="btn" type="submit">Save</button>
+    </form>
+    <form method="post" action="/w/{{ p.id }}/p/{{ pl.id }}/delete" onsubmit="return confirm('Delete this place?')"><button class="link danger small" type="submit">Delete place</button></form>
+  </div>
+</div>
+{% endblock %}

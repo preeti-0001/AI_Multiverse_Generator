@@ -1,0 +1,130 @@
+{% extends "base.html" %}
+{% from "_macros.html" import note_form, thumb, copybox %}
+{% block title %}{{ p.display_name }} · Prompt Studio{% endblock %}
+{% block body %}
+{% set w = p.world %}
+<div class="hero">
+  <div>
+    <p class="crumbs">{{ p.style }} · {{ p.genre }} · magic {{ p.magic }} · {{ p.tech }}</p>
+    <h1>{{ p.display_name }}</h1>
+    {% if w.logline %}<p class="lead">{{ w.logline }}</p>{% endif %}
+  </div>
+  <div class="row">
+    <a class="btn ghost" href="/w/{{ p.id }}/export.md">Export Markdown</a>
+    <a class="btn" href="/w/{{ p.id }}/export.zip">Export ZIP</a>
+  </div>
+</div>
+<nav class="tabs"><a href="#about">About</a><a href="#places">Places ({{ p.places|length }})</a>
+  <a href="#characters">Characters ({{ p.characters|length }})</a><a href="#stories">Stories ({{ p.stories|length }})</a></nav>
+
+<section id="about">
+  {% if not w.name %}
+    <div class="panel"><p class="empty">The world has not been designed yet.</p>{{ note_form('/w/' ~ p.id ~ '/design', 'Design the world') }}</div>
+  {% else %}
+  <div class="cols-2-1">
+    <div class="panel prose">
+      {% for para in w.overview.split('\n') if para.strip() %}<p>{{ para }}</p>{% endfor %}
+      {% if w.rules %}<h3>Rules</h3><ul>{% for r in w.rules %}<li>{{ r }}</li>{% endfor %}</ul>{% endif %}
+      {% if w.factions %}<h3>Factions</h3><ul>{% for f in w.factions %}<li><b>{{ f.name }}</b>: {{ f.description }}</li>{% endfor %}</ul>{% endif %}
+      {% if w.species %}<h3>Species</h3><ul>{% for x in w.species %}<li><b>{{ x.name }}</b>: {{ x.description }}</li>{% endfor %}</ul>{% endif %}
+    </div>
+    <div class="stack">
+      <div class="panel">
+        <h3>Visual style</h3>
+        <p class="small muted">Added to the front of every image prompt, so all pictures match.</p>
+        {{ copybox('look', w.look) }}
+        <p class="small"><b>Palette:</b> {{ w.palette }}</p>
+      </div>
+      <div class="panel tint">
+        <h3>Change it</h3>
+        {{ note_form('/w/' ~ p.id ~ '/design', 'Re-design', 'e.g. darker, fewer factions, add sky islands') }}
+        <details><summary class="small">Edit by hand</summary>
+          <form method="post" action="/w/{{ p.id }}/edit" class="stack">
+            <label>Name <input name="name" value="{{ w.name }}"></label>
+            <label>Logline <input name="logline" value="{{ w.logline }}"></label>
+            <label>Overview <textarea name="overview" rows="6">{{ w.overview }}</textarea></label>
+            <label>Rules (one per line) <textarea name="rules" rows="4">{{ w.rules|join('\n') }}</textarea></label>
+            <label>Factions (Name: description) <textarea name="factions" rows="4">{{ w.factions|named_text }}</textarea></label>
+            <label>Species (Name: description) <textarea name="species" rows="3">{{ w.species|named_text }}</textarea></label>
+            <label>Visual style <textarea name="look" rows="3">{{ w.look }}</textarea></label>
+            <label>Palette <input name="palette" value="{{ w.palette }}"></label>
+            <button class="btn" type="submit">Save</button>
+          </form>
+        </details>
+        <form method="post" action="/w/{{ p.id }}/delete" onsubmit="return confirm('Delete this world, its stories and every upload?')">
+          <button class="link danger small" type="submit">Delete world</button></form>
+      </div>
+    </div>
+  </div>
+  {% endif %}
+</section>
+
+<section id="places">
+  <div class="row between"><h2>Places</h2>
+    <form method="post" action="/w/{{ p.id }}/places/suggest" class="row noteform">
+      <input type="number" name="count" value="4" min="1" max="10" class="num">
+      <input name="note" placeholder="optional: what kind of places">
+      <button class="btn ghost ai" type="submit">Suggest places</button>
+    </form>
+  </div>
+  <div class="grid">
+    {% for pl in p.places %}
+    <a class="card" href="/w/{{ p.id }}/p/{{ pl.id }}">
+      {% call thumb(p, pl, 'image', 'gif') %}{{ pl.kind or 'place' }}<br><span class="tiny">copy the prompt, upload the image</span>{% endcall %}
+      <div class="card-body"><h3>{{ pl.name }}</h3><p>{{ pl.description|truncate(120) }}</p></div>
+    </a>
+    {% endfor %}
+    <details class="card new-form"><summary>+ Add a place by hand</summary>
+      <form method="post" action="/w/{{ p.id }}/places/add" class="stack">
+        <input name="name" placeholder="Name" required><input name="kind" placeholder="Kind (tavern, forest…)">
+        <textarea name="description" rows="2" placeholder="What it is"></textarea>
+        <textarea name="visual" rows="3" placeholder="What the camera sees"></textarea>
+        <input name="mood" placeholder="Mood"><button class="btn" type="submit">Add</button>
+      </form>
+    </details>
+  </div>
+</section>
+
+<section id="characters">
+  <h2>Characters</h2>
+  <div class="grid small">
+    {% for c in p.characters %}
+    <a class="card portrait" href="/w/{{ p.id }}/c/{{ c.id }}">
+      {% call thumb(p, c, 'portrait') %}{{ 'designed: upload a portrait' if c.design else 'not designed yet' }}{% endcall %}
+      <div class="card-body"><h3>{{ c.name }}</h3><p>{{ c.role }}</p></div>
+    </a>
+    {% endfor %}
+    <details class="card new-form"><summary>+ New character</summary>
+      <form method="post" action="/w/{{ p.id }}/characters/add" class="stack">
+        <input name="name" placeholder="Name" required><input name="role" placeholder="Role (hero, rival…)">
+        <textarea name="brief" rows="3" placeholder="Who they are, in a sentence or two"></textarea>
+        <label class="row small"><input type="checkbox" name="design" value="1" checked> design with AI now</label>
+        <button class="btn" type="submit">Add</button>
+      </form>
+    </details>
+  </div>
+  {% if not p.characters %}<p class="small muted">Characters also appear when a story picks its cast.</p>{% endif %}
+</section>
+
+<section id="stories">
+  <h2>Stories</h2>
+  <div class="cols">
+    {% for st in p.stories %}
+    <a class="panel linkpanel" href="/w/{{ p.id }}/s/{{ st.id }}">
+      <h3>{{ st.title or 'Untitled story' }}</h3>
+      <p class="small muted">{{ st.logline or st.idea|truncate(140) }}</p>
+      <p class="tiny">{{ st.episodes|length }} episodes · {{ st.cast|length }} cast</p>
+    </a>
+    {% endfor %}
+    <div class="panel tint">
+      <h3>New story</h3>
+      <form method="post" action="/w/{{ p.id }}/stories" class="stack">
+        <input name="title" placeholder="Title (optional)">
+        <textarea name="idea" rows="3" placeholder="The idea in a few lines" required></textarea>
+        <label class="row small">Episodes <input type="number" name="episodes" value="3" min="1" max="12" class="num"></label>
+        <button class="btn ai" type="submit">Create and outline</button>
+      </form>
+    </div>
+  </div>
+</section>
+{% endblock %}

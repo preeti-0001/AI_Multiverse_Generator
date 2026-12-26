@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Prompt Studio{% endblock %}</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/htmx.min.js" defer></script>
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="/">Prompt <span>Studio</span></a>
+    <nav>
+      <a href="/">Worlds</a>
+      {% if p %}<a href="/w/{{ p.id }}">{{ p.display_name }}</a>{% endif %}
+    </nav>
+    <span class="meta" title="Text AI. Change it in config.yaml (llm.provider) or with PSTUDIO_LLM.">{{ llm_name }}</span>
+  </header>
+  <main>
+    {% if msg %}<div class="flash ok">{{ msg }}</div>{% endif %}
+    {% if err %}<div class="flash bad">{{ err }}</div>{% endif %}
+    {% if p %}<div id="jobs" hx-get="/w/{{ p.id }}/jobs" hx-trigger="load" hx-swap="outerHTML"></div>{% endif %}
+    {% block body %}{% endblock %}
+  </main>
+  <script>
+  // Copy buttons: <button class="copy" data-for="ID"> copies the text of #ID.
+  document.addEventListener('click', async (ev) => {
+    const btn = ev.target.closest('button.copy');
+    if (!btn) return;
+    ev.preventDefault();
+    const el = document.getElementById(btn.dataset.for);
+    const text = el ? (el.value !== undefined && el.tagName === 'TEXTAREA' ? el.value : el.innerText) : '';
+    try { await navigator.clipboard.writeText(text); }
+    catch (e) { const t = document.createElement('textarea'); t.value = text; document.body.appendChild(t); t.select(); document.execCommand('copy'); t.remove(); }
+    const old = btn.textContent; btn.textContent = 'Copied'; btn.classList.add('done');
+    setTimeout(() => { btn.textContent = old; btn.classList.remove('done'); }, 1200);
+  });
+  // Upload forms submit as soon as a file is picked.
+  document.addEventListener('change', (ev) => {
+    if (ev.target.matches('form.upload input[type=file]')) ev.target.form.submit();
+  });
+  // Disable a submit button while its AI request is posting.
+  document.addEventListener('submit', (ev) => {
+    const b = ev.target.querySelector('button[type=submit].ai');
+    if (b) { b.disabled = true; b.textContent = 'Starting…'; }
+  });
+  </script>
+</body>
+</html>

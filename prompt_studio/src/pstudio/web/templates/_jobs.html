@@ -1,0 +1,11 @@
+<div id="jobs" {% if active %}hx-get="/w/{{ pid }}/jobs?had=1" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
+  {% for j in active %}
+  <div class="jobbar {{ j.status }}"><span class="spinner"></span>
+    <b>{{ j.label }}</b> <span class="muted">{{ 'running' if j.status == 'running' else 'waiting' }} · {{ j.seconds }}s</span>
+    <span class="muted small right">The page refreshes when it is done. You can keep reading and copying meanwhile.</span>
+  </div>
+  {% endfor %}
+  {% if not active %}{% for j in recent if j.status == 'error' %}
+  <div class="flash bad"><b>{{ j.label }} failed:</b> {{ j.error }}</div>
+  {% endfor %}{% endif %}
+</div>

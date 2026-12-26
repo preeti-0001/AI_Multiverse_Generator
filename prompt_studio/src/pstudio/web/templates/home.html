@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% block body %}
+<div class="hero">
+  <div>
+    <h1>Prompt Studio</h1>
+    <p class="lead">Design worlds, characters, scenes and shots as text. Every step gives you copy-ready prompts
+      for free image, video, voice and music sites. Upload what you make there back here, and the episode
+      turns into a storyboard you can export.</p>
+  </div>
+</div>
+
+<div class="cols-2-1">
+  <section>
+    <h2>Your worlds</h2>
+    {% if worlds %}
+    <div class="grid">
+      {% for w in worlds %}
+      <a class="card" href="/w/{{ w.id }}">
+        {% set cover = (w.places|selectattr('uploads')|first) %}
+        {% if cover %}<img src="/files/{{ w.id }}/{{ (cover.uploads.values()|first).path }}" alt="">{% else %}<div class="ph">{{ w.style }}</div>{% endif %}
+        <div class="card-body"><h3>{{ w.display_name }}</h3>
+          <p>{{ w.world.logline or w.idea|truncate(110) }}</p>
+          <p class="tiny">{{ w.places|length }} places · {{ w.characters|length }} characters · {{ w.stories|length }} stories</p>
+        </div>
+      </a>
+      {% endfor %}
+    </div>
+    {% else %}<p class="empty">No worlds yet. Start one on the right.</p>{% endif %}
+
+    <h2>How it works</h2>
+    <ol class="steps">
+      <li><b>World.</b> The AI writes the world, its rules, factions, visual style and places. Each place gets an establishing-image prompt.</li>
+      <li><b>Story.</b> Type an idea. The AI writes an outline with episodes, then picks or invents the cast.</li>
+      <li><b>Characters.</b> Each character gets a design explanation, a fixed identity text, and prompts for a portrait, a turnaround sheet, expressions, outfits and a voice.</li>
+      <li><b>Episodes.</b> The AI writes the script, then a shot list. Each shot gets a still-image prompt, an animation prompt, and its dialogue lines.</li>
+      <li><b>Make & upload.</b> Paste prompts into free sites, upload the results into their slots, and export everything as a ZIP.</li>
+    </ol>
+  </section>
+
+  <section class="panel tint">
+    <h2>New world</h2>
+    <form method="post" action="/worlds" class="stack">
+      <label>Working title <input name="title" placeholder="optional: the AI suggests a name"></label>
+      <label>Art style <select name="style">{% for x in styles %}<option>{{ x }}</option>{% endfor %}</select></label>
+      <label>Genre <select name="genre">{% for x in genres %}<option>{{ x }}</option>{% endfor %}</select></label>
+      <div class="row">
+        <label class="grow">Magic <select name="magic">{% for x in levels %}<option {{ 'selected' if x == 'medium' }}>{{ x }}</option>{% endfor %}</select></label>
+        <label class="grow">Technology <select name="tech">{% for x in tech %}<option {{ 'selected' if x == 'medieval' }}>{{ x }}</option>{% endfor %}</select></label>
+      </div>
+      <label>Idea <textarea name="idea" rows="4" placeholder="A few lines: what is special about this world, and what kind of stories happen in it?"></textarea></label>
+      <button class="btn ai" type="submit">Create and design</button>
+      <p class="tiny muted">Using {{ llm_name }}. A local model takes about a minute for this step.</p>
+    </form>
+  </section>
+</div>
+{% endblock %}

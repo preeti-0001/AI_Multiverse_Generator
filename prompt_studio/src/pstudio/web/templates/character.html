@@ -1,0 +1,87 @@
+{% extends "base.html" %}
+{% from "_macros.html" import pack, note_form, copybox, thumb %}
+{% block title %}{{ c.name }} · {{ p.display_name }}{% endblock %}
+{% block body %}
+{% set d = c.design %}
+<p class="crumbs"><a href="/w/{{ p.id }}#characters">{{ p.display_name }} / characters</a></p>
+<div class="hero">
+  <div class="row top-align">
+    <div class="avatar">{% call thumb(p, c, 'portrait') %}portrait{% endcall %}</div>
+    <div>
+      <h1>{{ c.name }}</h1>
+      <p class="lead">{{ c.role }}{% if d %} · {{ d.species }} · {{ d.age }}{% endif %}</p>
+      {% for st, e in stories %}<a class="pill" href="/w/{{ p.id }}/s/{{ st.id }}">{{ st.title or 'story' }}: {{ e.role }}</a> {% endfor %}
+    </div>
+  </div>
+</div>
+
+{% if not d %}
+<div class="panel">
+  <p>{{ c.brief or 'No brief yet.' }}</p>
+  <p class="empty">Not designed yet. The AI writes a design explanation, a fixed identity text, outfits and a voice.</p>
+  {{ note_form('/w/' ~ p.id ~ '/c/' ~ c.id ~ '/design', 'Design ' ~ c.name, 'optional: e.g. older, scar on the left cheek, wears glasses') }}
+</div>
+{% else %}
+<div class="cols-2-1">
+  <div class="panel prose">
+    <h2>The design</h2>
+    {% for para in d.summary.split('\n') if para.strip() %}<p>{{ para }}</p>{% endfor %}
+    <h3>Personality</h3><p>{{ d.personality }}</p>
+    <h3>History</h3><p>{{ d.history }}</p>
+    <h3>How they move</h3><p>{{ d.mannerisms }}</p>
+    <h3>Expressions</h3><ul>{% for x in d.expressions %}<li>{{ x }}</li>{% endfor %}</ul>
+    <h3>Outfits</h3><ul>{% for o in d.outfits %}<li><b>{{ o.name }}</b>: {{ o.description }}</li>{% endfor %}</ul>
+  </div>
+  <div class="stack">
+    <div class="panel identity">
+      <h3>Identity text</h3>
+      <p class="small muted">The fixed look. It goes word for word into every prompt with {{ c.name }}, so the face and body stay the same.</p>
+      {{ copybox('identity', packs.identity(c)) }}
+    </div>
+    <div class="panel tint">
+      <h3>Voice</h3>
+      <p class="small">{{ packs.voice_text(c) }}</p>
+      <p class="small"><i>“{{ d.voice.sample_line }}”</i></p>
+    </div>
+    <div class="panel tint">
+      <h3>Change it</h3>
+      {{ note_form('/w/' ~ p.id ~ '/c/' ~ c.id ~ '/design', 'Re-design', 'e.g. make her older, add a winter outfit') }}
+      <p class="tiny muted">Re-designing rewrites the identity text, so pictures you already made may no longer match it.</p>
+    </div>
+  </div>
+</div>
+
+<h2>Prompts to make {{ c.name }}</h2>
+<p class="small muted">Work top to bottom: make the portrait first, upload the best one, then use it as the reference for everything else.</p>
+<div class="stack">
+  {% for pk in packs.character_packs(p, c) %}<div class="panel">{{ pack(p, c, pk) }}</div>{% endfor %}
+</div>
+{% endif %}
+
+<details class="panel tint edit-block"><summary><b>Edit by hand</b></summary>
+  <form method="post" action="/w/{{ p.id }}/c/{{ c.id }}/edit" class="stack">
+    <div class="row"><label class="grow">Name <input name="name" value="{{ c.name }}" required></label>
+      <label class="grow">Role <input name="role" value="{{ c.role }}"></label></div>
+    <label>Brief <textarea name="brief" rows="2">{{ c.brief }}</textarea></label>
+    <div class="row"><label class="grow">Species <input name="species" value="{{ d.species if d }}"></label>
+      <label class="grow">Age <input name="age" value="{{ d.age if d }}"></label></div>
+    <label>Identity: face and body, no clothes <textarea name="appearance" rows="4">{{ d.appearance if d }}</textarea></label>
+    <label>Design explanation <textarea name="summary" rows="4">{{ d.summary if d }}</textarea></label>
+    <label>Personality <textarea name="personality" rows="2">{{ d.personality if d }}</textarea></label>
+    <label>History <textarea name="history" rows="3">{{ d.history if d }}</textarea></label>
+    <label>Mannerisms <textarea name="mannerisms" rows="2">{{ d.mannerisms if d }}</textarea></label>
+    <label>Expressions (one per line) <textarea name="expressions" rows="3">{{ d.expressions|join('\n') if d }}</textarea></label>
+    <label>Outfits (Name: description, one per line) <textarea name="outfits" rows="3">{{ d.outfits|named_text if d }}</textarea></label>
+    <fieldset class="row wrap"><legend>Voice</legend>
+      {% set v = d.voice if d else None %}
+      <input name="v_gender" placeholder="gender" value="{{ v.gender if v }}"><input name="v_age" placeholder="age" value="{{ v.age if v }}">
+      <input name="v_pitch" placeholder="pitch" value="{{ v.pitch if v }}"><input name="v_pace" placeholder="pace" value="{{ v.pace if v }}">
+      <input name="v_accent" placeholder="accent" value="{{ v.accent if v }}"><input name="v_texture" placeholder="texture" value="{{ v.texture if v }}">
+      <input class="grow" name="v_description" placeholder="one-sentence description" value="{{ v.description if v }}">
+      <input class="grow" name="v_sample" placeholder="sample line" value="{{ v.sample_line if v }}">
+    </fieldset>
+    <button class="btn" type="submit">Save</button>
+  </form>
+  <form method="post" action="/w/{{ p.id }}/c/{{ c.id }}/delete" onsubmit="return confirm('Delete {{ c.name }}?')"><button class="link danger small" type="submit">Delete character</button></form>
+</details>
+{% endblock %}

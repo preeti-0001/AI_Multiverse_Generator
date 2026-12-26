@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}Storyboard · Ep {{ ep.number }}{% endblock %}
+{% block body %}
+<p class="crumbs"><a href="/w/{{ p.id }}/s/{{ st.id }}/e/{{ ep.id }}">{{ st.title }} / episode {{ ep.number }}</a></p>
+<div class="hero"><div><h1>Storyboard: {{ ep.title }}</h1>
+  <p class="lead">{{ c.shots }} shots · {{ c.seconds }} seconds · stills {{ c.stills }}/{{ c.shots }} ·
+    clips {{ c.clips }}/{{ c.shots }} · voice lines {{ c.voiced }}/{{ c.lines }} · music {{ c.music }}/{{ c.scenes }}</p></div>
+  <div class="row"><a class="btn ghost" href="/w/{{ p.id }}/s/{{ st.id }}/e/{{ ep.id }}">Back to the script</a><a class="btn" href="/w/{{ p.id }}/export.zip">Export ZIP</a></div>
+</div>
+{% for sc in ep.scenes %}{% set n = loop.index %}
+<h2>Scene {{ n }} · {{ sc.place_name }} <span class="muted small">{{ sc.time_of_day }}</span></h2>
+<div class="board">
+  {% for sh in sc.shots %}
+  {% set still = sh.uploads.get('still') %}{% set clip = sh.uploads.get('clip') %}
+  <a class="frame" href="/w/{{ p.id }}/s/{{ st.id }}/e/{{ ep.id }}#shot-{{ sh.id }}">
+    {% if clip %}<video src="/files/{{ p.id }}/{{ clip.path }}" muted loop preload="metadata" onmouseover="this.play()" onmouseout="this.pause()"></video>
+    {% elif still %}<img src="/files/{{ p.id }}/{{ still.path }}" alt="">
+    {% else %}<div class="ph">{{ sh.framing }}<br><span class="tiny">no still yet</span></div>{% endif %}
+    <div class="frame-body"><b>{{ n }}.{{ loop.index }}</b> <span class="tiny muted">{{ sh.framing }} · {{ sh.duration }}s{% if clip %} · clip{% endif %}</span>
+      <p class="tiny">{{ sh.composition|truncate(110) }}</p>
+      {% for i in sh.line_indexes %}<p class="tiny"><b>{{ packs.speaker_name(p, sc.lines[i].speaker_id) }}:</b> {{ sc.lines[i].text }}</p>{% endfor %}
+    </div>
+  </a>
+  {% else %}<p class="empty">No shots planned for this scene.</p>{% endfor %}
+</div>
+{% endfor %}
+{% endblock %}

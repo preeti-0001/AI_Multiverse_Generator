@@ -1,0 +1,93 @@
+{% extends "base.html" %}
+{% from "_macros.html" import pack, upload, copybox %}
+{% block title %}Ep {{ ep.number }} · {{ st.title }}{% endblock %}
+{% block body %}
+<p class="crumbs"><a href="/w/{{ p.id }}/s/{{ st.id }}">{{ st.title or 'Story' }} / episodes</a></p>
+<div class="hero">
+  <div><h1>{{ ep.number }}. {{ ep.title }}</h1><p class="lead">{{ ep.summary }}</p></div>
+  <div class="row">
+    {% if ep.scenes %}<a class="btn" href="/w/{{ p.id }}/s/{{ st.id }}/e/{{ ep.id }}/storyboard">Storyboard</a>{% endif %}
+  </div>
+</div>
+
+<div class="panel tint">
+  <div class="row wrap">
+    <form method="post" action="/w/{{ p.id }}/s/{{ st.id }}/e/{{ ep.id }}/script" class="row noteform grow">
+      <label class="small">Scenes <input type="number" name="scenes" value="{{ ep.scenes|length or 4 }}" min="1" max="12" class="num"></label>
+      <input name="note" placeholder="optional: e.g. open with a chase, end on a cliffhanger">
+      <button class="btn ai" type="submit"
+        {% if ep.scenes %}onclick="return confirm('Rewrite the script? Scenes, shots and their uploads in this episode are replaced.')"{% endif %}>
+        {{ 'Rewrite script' if ep.scenes else 'Write script' }}</button>
+    </form>
+    {% if ep.scenes %}
+    <form method="post" action="/w/{{ p.id }}/s/{{ st.id }}/e/{{ ep.id }}/shots"><button class="btn ghost ai" type="submit">Plan shots for every scene</button></form>
+    {% endif %}
+  </div>
+  {% if not st.cast %}<p class="small flash warn">This story has no cast yet: the script will use all world characters.</p>{% endif %}
+  <details><summary class="small">Edit title and summary</summary>
+    <form method="post" action="/w/{{ p.id }}/s/{{ st.id }}/e/{{ ep.id }}/edit" class="stack">
+      <input name="title" value="{{ ep.title }}"><textarea name="summary" rows="3">{{ ep.summary }}</textarea>
+      <button class="btn" type="submit">Save</button></form>
+  </details>
+</div>
+
+{% for sc in ep.scenes %}{% set n = loop.index %}
+<section class="scene" id="scene-{{ sc.id }}">
+  <div class="row between">
+    <h2>Scene {{ n }} · {% if sc.place_id %}<a href="/w/{{ p.id }}/p/{{ sc.place_id }}">{{ sc.place_name }}</a>{% else %}{{ sc.place_name }}{% endif %}
+      <span class="muted small">{{ sc.time_of_day }}</span></h2>
+    <form method="post" action="/w/{{ p.id }}/s/{{ st.id }}/e/{{ ep.id }}/shots" class="row noteform">
+      <input type="hidden" name="scene_id" value="{{ sc.id }}"><input name="note" placeholder="optional: shot notes">
+      <button class="btn ghost small ai" type="submit">{{ 'Re-plan shots' if sc.shots else 'Plan shots' }}</button></form>
+  </div>
+  <div class="cols-2-1">
+    <div class="panel">
+      <p>{{ sc.action }}</p>
+      <p class="small muted">With: {% for x in sc.characters %}{% set c = p.character(x.character_id) %}<a href="/w/{{ p.id }}/c/{{ x.character_id }}">{{ c.name if c else x.character_id }}</a> <span class="tiny">({{ x.outfit }})</span>{{ ', ' if not loop.last }}{% endfor %}</p>
+      <h3>Dialogue</h3>
+      {% for ln in sc.lines %}
+      <div class="line">
+        <div class="line-text"><b>{{ packs.speaker_name(p, ln.speaker_id) }}</b> {% if ln.emotion %}<span class="tiny muted">({{ ln.emotion }})</span>{% endif %}
+          <span id="ln-{{ sc.id }}-{{ loop.index0 }}">{{ ln.text }}</span>
+          <button class="copy small" data-for="ln-{{ sc.id }}-{{ loop.index0 }}" type="button">Copy</button></div>
+        {{ upload(p, sc, 'line_' ~ loop.index0, 'audio', 'voice') }}
+      </div>
+      {% else %}<p class="empty">No dialogue.</p>{% endfor %}
+      <p class="tiny muted">Generate each line with the speaker's voice (see their character page) and upload it here.</p>
+      <details><summary class="small">Edit scene</summary>
+        <form method="post" action="/w/{{ p.id }}/s/{{ st.id }}/e/{{ ep.id }}/scene/{{ sc.id }}/edit" class="stack">
+          <div class="row"><label class="grow">Place <input name="place_name" value="{{ sc.place_name }}"></label>
+            <label class="grow">Time of day <input name="time_of_day" value="{{ sc.time_of_day }}"></label></div>
+          <label>Action <textarea name="action" rows="3">{{ sc.action }}</textarea></label>
+          <label>Lines: <code>Name (emotion): text</code>, one per line
+            <textarea name="lines" rows="5">{% for ln in sc.lines %}{{ packs.speaker_name(p, ln.speaker_id) }}{% if ln.emotion %} ({{ ln.emotion }}){% endif %}: {{ ln.text }}
+{% endfor %}</textarea></label>
+          <button class="btn" type="submit">Save</button></form>
+      </details>
+    </div>
+    <div>{% set mp = packs.music_pack(sc) %}{% if mp %}<div class="panel">{{ pack(p, sc, mp) }}</div>{% endif %}</div>
+  </div>
+
+  {% for sh in sc.shots %}
+  <div class="panel shot" id="shot-{{ sh.id }}">
+    <div class="row"><h3>Shot {{ n }}.{{ loop.index }}</h3>
+      <span class="pill">{{ sh.framing }}</span><span class="pill">{{ sh.camera_move }}</span><span class="pill">{{ sh.duration }}s</span>
+      {% for cid in sh.character_ids %}<span class="pill kind">{{ packs.speaker_name(p, cid) }}</span>{% endfor %}</div>
+    <p class="small">{{ sh.composition }}</p>
+    {% if sh.line_indexes %}<p class="small">{% for i in sh.line_indexes %}<b>{{ packs.speaker_name(p, sc.lines[i].speaker_id) }}:</b> “{{ sc.lines[i].text }}” {% endfor %}</p>{% endif %}
+    {% for pk in packs.shot_packs(p, sc, sh, aspect) %}{{ pack(p, sh, pk) }}{% endfor %}
+    <details><summary class="small">Edit shot</summary>
+      <form method="post" action="/w/{{ p.id }}/s/{{ st.id }}/e/{{ ep.id }}/shot/{{ sh.id }}/edit" class="stack">
+        <div class="row"><input name="framing" value="{{ sh.framing }}" placeholder="framing"><input name="camera_move" value="{{ sh.camera_move }}" placeholder="camera move">
+          <input type="number" name="duration" value="{{ sh.duration }}" min="1" max="30" class="num"></div>
+        <textarea name="composition" rows="2">{{ sh.composition }}</textarea>
+        <textarea name="motion" rows="2">{{ sh.motion }}</textarea>
+        <button class="btn" type="submit">Save</button></form>
+    </details>
+  </div>
+  {% else %}<p class="empty">No shots yet: use “Plan shots”.</p>{% endfor %}
+</section>
+{% else %}
+<p class="empty">No script yet. Write it above: the AI splits the episode into scenes with places, characters, outfits and dialogue.</p>
+{% endfor %}
+{% endblock %}

@@ -19,6 +19,10 @@ Ollama (`qwen3:4b`) writes, ComfyUI draws and animates, and FFmpeg assembles.
 
 **Quick mode** auto-approves every step and renders episode 1. You can still fix anything afterwards.
 
+**Want it faster?** [prompt_studio/](prompt_studio/README.md) is a separate, text-only companion app. It
+designs everything and gives copy-ready prompts for free image, video, voice and music sites, and you
+upload the results back. It needs no ComfyUI or MongoDB.
+
 The web studio is the main interface. Data lives in **MongoDB**; images, audio and video stay in folders.
 See [docs/DESIGN.md](docs/DESIGN.md) for the design and [docs/COMFYUI_SETUP.md](docs/COMFYUI_SETUP.md)
 for MongoDB, ComfyUI models and nodes.

@@ -1,0 +1,57 @@
+{% macro upload(p, ent, slot, accept, label='') -%}
+{% set up = ent.uploads.get(slot) %}
+<div class="slot {{ 'filled' if up else '' }}">
+  {% if up %}
+    {% if up.media == 'image' %}<a href="/files/{{ p.id }}/{{ up.path }}" target="_blank"><img src="/files/{{ p.id }}/{{ up.path }}" alt="{{ label }}"></a>
+    {% elif up.media == 'audio' %}<audio controls preload="none" src="/files/{{ p.id }}/{{ up.path }}"></audio>
+    {% else %}<video {% if slot == 'gif' %}autoplay loop muted playsinline{% else %}controls preload="metadata"{% endif %} src="/files/{{ p.id }}/{{ up.path }}"></video>{% endif %}
+    <div class="row tiny muted"><span title="{{ up.name }}">{{ up.name|truncate(28, True) }}</span>
+      <form class="right" method="post" action="/w/{{ p.id }}/upload/{{ ent.id }}/{{ slot }}/delete"><button class="link danger" type="submit">remove</button></form>
+    </div>
+  {% endif %}
+  <form class="upload" method="post" enctype="multipart/form-data" action="/w/{{ p.id }}/upload/{{ ent.id }}/{{ slot }}">
+    <label class="btn small ghost">{{ 'Replace' if up else 'Upload ' ~ (label or accept) }}
+      <input type="file" name="file" accept="{{ '.gif,video/mp4,video/webm' if accept == 'gif' else accept ~ '/*' }}" hidden></label>
+  </form>
+</div>
+{%- endmacro %}
+
+{% macro copybox(id, text, rows=0) -%}
+<div class="copybox"><pre id="{{ id }}">{{ text }}</pre><button class="copy" data-for="{{ id }}" type="button">Copy</button></div>
+{%- endmacro %}
+
+{% macro pack(p, ent, pk, show_upload=True) -%}
+<div class="pack {{ pk.kind }}" id="pack-{{ ent.id }}-{{ pk.key }}">
+  <div class="pack-main">
+    <div class="row"><h3>{{ pk.label }}</h3>
+      {% if pk.aspect %}<span class="pill">{{ pk.aspect }}</span>{% endif %}
+      <span class="pill kind">{{ pk.kind }}</span></div>
+    {% if pk.targets %}
+      <div class="tiny muted">{{ pk.targets[0][0] }}</div>
+      {{ copybox('t-' ~ ent.id ~ '-' ~ pk.key ~ '-0', pk.targets[0][1]) }}
+    {% else %}{{ copybox('t-' ~ ent.id ~ '-' ~ pk.key, pk.positive) }}{% endif %}
+    {% if pk.negative %}<div class="tiny muted">Negative prompt (if the site has a field for it)</div>
+      {{ copybox('n-' ~ ent.id ~ '-' ~ pk.key, pk.negative) }}{% endif %}
+    {% if pk.targets|length > 1 %}
+    <details><summary class="small">Other formats ({{ pk.targets|length - 1 }})</summary>
+      {% for site, text in pk.targets[1:] %}{% if text %}
+        <div class="tiny muted">{{ site }}</div>{{ copybox('t-' ~ ent.id ~ '-' ~ pk.key ~ '-' ~ loop.index, text) }}
+      {% endif %}{% endfor %}
+    </details>{% endif %}
+    {% if pk.notes %}<p class="tiny muted note">{{ pk.notes }}</p>{% endif %}
+  </div>
+  {% if show_upload and pk.slot %}<div class="pack-up">{{ upload(p, ent, pk.slot, pk.accept, pk.kind if pk.kind != 'image' else 'image') }}</div>{% endif %}
+</div>
+{%- endmacro %}
+
+{% macro thumb(p, ent, slot='portrait', fallback='') -%}
+{% set up = ent.uploads.get(slot) or (ent.uploads.get(fallback) if fallback else none) %}
+{% if up and up.media == 'image' %}<img src="/files/{{ p.id }}/{{ up.path }}" alt="">{% else %}<div class="ph">{{ caller() if caller else 'no image yet' }}</div>{% endif %}
+{%- endmacro %}
+
+{% macro note_form(action, label, placeholder='Optional note: what to change') -%}
+<form method="post" action="{{ action }}" class="row noteform">
+  <input name="note" placeholder="{{ placeholder }}">
+  <button class="btn ai" type="submit">{{ label }}</button>
+</form>
+{%- endmacro %}
