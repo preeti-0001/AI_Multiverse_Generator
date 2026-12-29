@@ -1,0 +1,362 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Multiverse Generator</title>
+<meta name="description" content="A local studio that turns a world you invent into short narrated video episodes, on one Windows laptop.">
+<meta property="og:title" content="AI Multiverse Generator">
+<meta property="og:description" content="Invent a world, write a story in it, and render it as a 2–5 minute video on your own laptop.">
+<meta property="og:type" content="website">
+<meta property="og:image" content="https://preeti-0001.github.io/AI_Multiverse_Generator/assets/og.jpg">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='15' fill='%23123c46'/><path d='M16 4l4 12-4 12-4-12z' fill='%23fff'/><path d='M16 4l4 12h-8z' fill='%23e0604c'/></svg>">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Alegreya:wght@500;700&family=Alegreya+Sans:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+:root {
+  color-scheme: light;
+  --sea: #b5d3e0; --shallow: #e9f2f5; --paper: #fbfdfd; --deep: #123c46; --ink: #17303a; --quiet: #4b646e;
+  --line: #c3d6dd; --pin: #8b2e2e;
+  --serif: "Alegreya", Georgia, serif; --sans: "Alegreya Sans", "Segoe UI", system-ui, sans-serif;
+  --mono: "Cascadia Code", Consolas, Menlo, monospace;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; scroll-padding-top: 1.5rem; }
+body { margin: 0; background: var(--paper); color: var(--ink); font: 400 1.16rem/1.55 var(--sans); }
+.wrap { max-width: 1180px; margin: 0 auto; padding-inline: clamp(1.1rem, 4vw, 2.5rem); }
+h1, h2, h3 { font-family: var(--serif); font-weight: 700; line-height: 1.12; text-wrap: balance; margin: 0; }
+h1 { font-size: clamp(2.5rem, 6vw, 4.3rem); }
+h2 { font-size: clamp(1.8rem, 3.4vw, 2.5rem); margin-bottom: .6rem; }
+h3 { font-size: 1.4rem; margin-bottom: .3rem; }
+p { margin: 0 0 1rem; max-width: 66ch; }
+a { color: #12596b; text-underline-offset: .18em; text-decoration-thickness: 1px; }
+a:hover { color: var(--pin); }
+:focus-visible { outline: 3px solid var(--pin); outline-offset: 3px; border-radius: 2px; }
+img, video { display: block; max-width: 100%; height: auto; }
+code { font: .84em var(--mono); overflow-wrap: anywhere; }
+figure { margin: 0; }
+figcaption { color: var(--quiet); font-size: 1rem; margin-top: .6rem; max-width: 62ch; }
+section { padding-block: clamp(2.8rem, 6vw, 4.8rem); }
+
+.top { background: var(--sea); }
+nav { display: flex; flex-wrap: wrap; gap: .3rem 1.5rem; padding-block: 1.1rem; }
+nav a { color: var(--deep); text-decoration: none; font-weight: 500; padding-block: .2rem; }
+nav a:hover { text-decoration: underline; color: var(--deep); }
+nav a:last-child { margin-left: auto; }
+.intro { display: grid; grid-template-columns: 1.1fr 1fr; gap: 1rem 3rem; align-items: end; padding-block: clamp(1.2rem, 4vw, 2.8rem) 1.8rem; color: var(--deep); }
+.intro p { font-size: 1.32rem; line-height: 1.42; margin: 0; }
+
+.atlas { background: linear-gradient(var(--sea) 55%, var(--paper) 55%); }
+.atlas .wrap { display: grid; grid-template-columns: 1.55fr 1fr; background-clip: content-box; }
+.map { background: #b5d3e0; border: 1px solid var(--deep); min-width: 0; }
+.map svg { display: block; width: 100%; height: 100%; }
+.map a { cursor: pointer; }
+.map .pl { font-size: 19px; text-anchor: middle; transform: translate(-9px, 20px); }
+.map .rl { font-size: 18px; letter-spacing: .06em; }
+.map a:focus-visible .pin, .map .hl .pin { fill: #d0821f; }
+.map .hl .pl { fill: var(--pin); font-weight: bold; }
+.place { background: var(--deep); color: #fff; display: flex; flex-direction: column; min-width: 0; }
+.place img { width: 100%; aspect-ratio: 1280/704; object-fit: cover; }
+.place-text { padding: 1.2rem 1.4rem .4rem; flex: 1; }
+.place-text p { margin: 0; min-height: 4.7em; }
+.pick { display: flex; flex-wrap: wrap; gap: .45rem; padding: .6rem 1.4rem 1.4rem; }
+button { font: 500 1rem/1.2 var(--sans); cursor: pointer; }
+.pick button { background: transparent; color: #fff; border: 1px solid #7ea2ac; border-radius: 3px; padding: .45rem .65rem; }
+.pick button:hover { background: #1f525e; }
+.pick button[aria-pressed=true] { background: #fff; color: var(--deep); border-color: #fff; }
+.pick button:focus-visible { outline-color: #fff; }
+.credit { padding-top: .9rem; }
+.credit p { color: var(--quiet); font-size: 1rem; margin: 0; }
+
+.watch { display: grid; grid-template-columns: 1fr 1.7fr; gap: 1.5rem 3rem; align-items: center; }
+.watch video { width: 100%; background: #000; }
+
+.shade { background: var(--shallow); }
+.route { list-style: none; margin: 1.8rem 0 0; padding: 0; }
+.route > li { display: grid; grid-template-columns: 9rem 1.5fr 1fr; gap: .6rem 2.4rem; padding-block: 1.5rem; border-top: 1px solid var(--line); }
+.route h3 { font-size: 1.7rem; }
+.route p { margin: 0; }
+.route .you { color: var(--pin); font-weight: 500; }
+
+.outfits { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1rem; }
+.outfits img { width: 100%; }
+.cast { display: grid; grid-template-columns: 1fr 1.7fr; gap: 1.8rem 3rem; align-items: center; }
+
+.steps { counter-reset: s; list-style: none; margin: 2rem 0 0; padding: 0; }
+.steps > li { counter-increment: s; position: relative; padding: 0 0 2.2rem 3.4rem; min-width: 0; }
+.steps > li::before { content: counter(s); position: absolute; left: 0; top: -.2rem; font: 700 2rem/1.2 var(--serif); color: var(--pin); }
+.code { position: relative; margin: .8rem 0 1rem; max-width: 780px; }
+pre { margin: 0; background: var(--deep); color: #eef7f9; padding: 1rem 5.2rem 1rem 1.1rem; overflow-x: auto; font: .92rem/1.6 var(--mono); border-radius: 4px; }
+pre code { font: inherit; overflow-wrap: normal; }
+.copy { position: absolute; top: .55rem; right: .55rem; background: #1f525e; color: #fff; border: 0; border-radius: 3px; padding: .4rem .7rem; }
+.copy:hover { background: #2d6977; }
+.copy:focus-visible { outline-color: #fff; }
+
+.scroll { overflow-x: auto; margin: 1rem 0 1.2rem; }
+table { border-collapse: collapse; width: 100%; min-width: 620px; font-size: 1.06rem; }
+th, td { text-align: left; vertical-align: top; padding: .6rem 1.2rem .6rem 0; border-bottom: 1px solid var(--line); }
+th { font-weight: 700; }
+td.n { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.duo { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem 3rem; }
+dl { margin: 1.5rem 0 0; }
+dt { font-weight: 700; font-size: 1.2rem; margin-top: 1.3rem; }
+dd { margin: .2rem 0 0; max-width: 72ch; }
+ul.plain { padding-left: 1.2rem; margin: 0 0 1rem; max-width: 66ch; }
+footer { background: var(--deep); color: #dcebef; padding-block: 2.2rem; }
+footer p { margin: 0; }
+footer a { color: #fff; }
+footer a:hover { color: var(--sea); }
+
+@media (max-width: 860px) {
+  .intro, .atlas .wrap, .watch, .cast, .duo { grid-template-columns: 1fr; }
+  .route > li { grid-template-columns: 1fr; }
+  nav a:last-child { margin-left: 0; }
+  .place-text p { min-height: 0; }
+}
+@media (max-width: 640px) {
+  .map .pl { display: none; }
+  .map .rl { font-size: 25px; letter-spacing: 0; stroke-width: 5px; }
+  .map .plc .pin { stroke-width: 1; transform: scale(2); transform-box: fill-box; transform-origin: center; }
+  .map .pin-in { display: none; }
+  pre { padding: 3.2rem 1.1rem 1rem; }
+  .commands { min-width: 0; }
+  .outfits { gap: .5rem; }
+  .steps > li { padding-left: 0; }
+  .steps > li::before { position: static; display: block; }
+}
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="wrap">
+    <nav aria-label="Main">
+      <a href="#how">How it works</a><a href="#setup">Set it up</a><a href="#use">Make an episode</a><a href="#commands">Commands</a><a href="#help">Fix a problem</a>
+      <a href="https://github.com/preeti-0001/AI_Multiverse_Generator">Code on GitHub</a>
+    </nav>
+    <div class="intro">
+      <h1>AI Multiverse Generator</h1>
+      <p>Invent a world, write a story set in it, and turn each episode into a 2–5 minute video with voices, music and subtitles. It all runs on your own Windows laptop.</p>
+    </div>
+  </div>
+</header>
+
+<main>
+<div class="atlas">
+  <div class="wrap">
+    <div class="map"><svg viewBox="0 0 1000 700" xmlns="http://www.w3.org/2000/svg" class="worldmap" role="group" aria-label="Map of a generated world with six regions and six places"><defs><filter id="coast" x="-20%" y="-20%" width="140%" height="140%"><feTurbulence type="fractalNoise" baseFrequency="0.012" numOctaves="4" seed="614"/><feDisplacementMap in="SourceGraphic" scale="90"/></filter><filter id="coastline" x="-20%" y="-20%" width="140%" height="140%"><feTurbulence type="fractalNoise" baseFrequency="0.012" numOctaves="4" seed="614"/><feDisplacementMap in="SourceGraphic" scale="90"/><feMorphology operator="dilate" radius="4"/></filter><mask id="land-614"><rect width="1000" height="700" fill="black"/><g fill="white" filter="url(#coast)"><circle cx="550" cy="455" r="260"/><circle cx="700" cy="280" r="260"/><circle cx="300" cy="350" r="260"/><circle cx="800" cy="490" r="260"/><circle cx="450" cy="245" r="260"/><circle cx="600" cy="140" r="260"/><circle cx="550" cy="455" r="55"/><circle cx="700" cy="280" r="55"/><circle cx="300" cy="350" r="55"/><circle cx="800" cy="490" r="55"/><circle cx="450" cy="245" r="55"/><circle cx="600" cy="140" r="55"/></g></mask><pattern id="waves" width="40" height="14" patternUnits="userSpaceOnUse"><path d="M0,7 q10,-6 20,0 t20,0" fill="none" stroke="#8fb8cc" stroke-width="1" opacity=".5"/></pattern></defs><style>.worldmap{font-family:Georgia,'Times New Roman',serif}.rg{stroke:#7a6a55;stroke-width:1.4;stroke-dasharray:5 4;fill-opacity:.95}.rl{font-size:15px;letter-spacing:.18em;fill:#4a3f33;text-anchor:middle;font-variant:small-caps;paint-order:stroke;stroke:#f3ecd8;stroke-width:3px;opacity:.85}.ic-m{fill:#a39888;stroke:#6e6354;stroke-width:1.2}.ic-f{fill:#6f9a5b;stroke:#4f7440;stroke-width:1}.ic-t{stroke:#5a4a3a;stroke-width:1.2}.ic-h{fill:none;stroke:#8d8a5a;stroke-width:1.5}.ic-d{fill:none;stroke:#b8995c;stroke-width:1.3}.ic-s{fill:none;stroke:#6d7d5c;stroke-width:1.2}.pin{fill:#8b2e2e;stroke:#fff8e8;stroke-width:1.5}.pin-in{fill:none;stroke:#fff8e8;stroke-width:1.3}.pin-ruin{fill:none;stroke:#8b2e2e;stroke-width:2.2}.pl{font-size:12.5px;fill:#2c241c;paint-order:stroke;stroke:#f6f0dc;stroke-width:3.5px}.plc a:hover .pl{fill:#8b2e2e;text-decoration:underline}.hl .pin{fill:#d0821f}</style><rect width="1000" height="700" fill="#b5d3e0"/><rect width="1000" height="700" fill="url(#waves)"/><g fill="#6d8797" filter="url(#coastline)"><circle cx="550" cy="455" r="260"/><circle cx="700" cy="280" r="260"/><circle cx="300" cy="350" r="260"/><circle cx="800" cy="490" r="260"/><circle cx="450" cy="245" r="260"/><circle cx="600" cy="140" r="260"/><circle cx="550" cy="455" r="55"/><circle cx="700" cy="280" r="55"/><circle cx="300" cy="350" r="55"/><circle cx="800" cy="490" r="55"/><circle cx="450" cy="245" r="55"/><circle cx="600" cy="140" r="55"/></g><g mask="url(#land-614)"><rect width="1000" height="700" fill="#e3dab8"/><path d="M433.8,381.5 L567.2,318.0 L682.8,417.0 L643.2,700.0 L300.1,700.0 Z" fill="#d9d2a0" class="rg"><title>The Runespeak Plains (plains): Vast grasslands where humans and elves cultivate rune-etched crops and trade goods. The plains are dotted with small settlements and rune-etched irrigation channels.</title></path><path d="M682.8,417.0 L567.2,318.0 L574.8,263.7 L944.0,0.0 L1000.0,0.0 L1000.0,266.0 Z" fill="#bdb3a4" class="rg"><title>The Obsidian Peaks (mountains): Tall, jagged peaks covered in ancient rune-carved stone. Dwarves mine for rune-etched minerals and craft rune-etched tools and weapons.</title></path><path d="M0.0,0.0 L166.8,0.0 L433.8,381.5 L300.1,700.0 L0.0,700.0 Z" fill="#86ad74" class="rg"><title>The Verdant Wastes (jungle): A dense, ever-shifting jungle where demons and elves hunt for rare rune-etched plants and magical creatures. The jungle&#x27;s magic is volatile and unpredictable.</title></path><path d="M682.8,417.0 L1000.0,266.0 L1000.0,700.0 L643.1,700.0 Z" fill="#d6d7ac" class="rg"><title>The Azure Sea (coast): A vast ocean with numerous islands where humans and dwarves build rune-etched sailing ships and trade with distant lands. The sea is home to magical sea creatures and rune-etched navigation charts.</title></path><path d="M574.8,263.7 L567.2,318.0 L433.8,381.5 L166.8,0.0 L390.2,0.0 Z" fill="#9dbb84" class="rg"><title>The Ironwood Forest (forest): A dense forest where dwarves and elves craft rune-etched wood and build intricate rune-etched structures. The forest is home to magical creatures and ancient rune-etched trees.</title></path><path d="M574.8,263.7 L390.2,0.0 L944.0,0.0 Z" fill="#e8cf98" class="rg"><title>The Scorching Deserts (desert): A harsh desert where humans and demons search for rare rune-etched minerals and magical artifacts. The desert&#x27;s magic is dry and volatile, causing sandstorms and magical distortions.</title></path><path d="M652,253 L661,239 L670,253" class="ic-m"/><path d="M569,294 L578,280 L587,294" class="ic-m"/><path d="M644,297 L653,283 L662,297" class="ic-m"/><path d="M605,318 L614,304 L623,318" class="ic-m"/><path d="M839,263 L848,249 L857,263" class="ic-m"/><path d="M692,377 L701,363 L710,377" class="ic-m"/><path d="M699,203 L708,189 L717,203" class="ic-m"/><circle cx="327" cy="313" r="4.5" class="ic-f"/><line x1="327" y1="317" x2="327" y2="321" class="ic-t"/><circle cx="190" cy="428" r="4.5" class="ic-f"/><line x1="190" y1="432" x2="190" y2="436" class="ic-t"/><circle cx="154" cy="311" r="4.5" class="ic-f"/><line x1="154" y1="315" x2="154" y2="319" class="ic-t"/><circle cx="330" cy="335" r="4.5" class="ic-f"/><line x1="330" y1="339" x2="330" y2="343" class="ic-t"/><circle cx="121" cy="370" r="4.5" class="ic-f"/><line x1="121" y1="374" x2="121" y2="378" class="ic-t"/><circle cx="280" cy="235" r="4.5" class="ic-f"/><line x1="280" y1="239" x2="280" y2="243" class="ic-t"/><circle cx="242" cy="237" r="4.5" class="ic-f"/><line x1="242" y1="241" x2="242" y2="245" class="ic-t"/><circle cx="487" cy="231" r="4.5" class="ic-f"/><line x1="487" y1="235" x2="487" y2="239" class="ic-t"/><circle cx="505" cy="245" r="4.5" class="ic-f"/><line x1="505" y1="249" x2="505" y2="253" class="ic-t"/><circle cx="432" cy="265" r="4.5" class="ic-f"/><line x1="432" y1="269" x2="432" y2="273" class="ic-t"/><circle cx="455" cy="277" r="4.5" class="ic-f"/><line x1="455" y1="281" x2="455" y2="285" class="ic-t"/><circle cx="463" cy="279" r="4.5" class="ic-f"/><line x1="463" y1="283" x2="463" y2="287" class="ic-t"/><circle cx="380" cy="124" r="4.5" class="ic-f"/><line x1="380" y1="128" x2="380" y2="132" class="ic-t"/><circle cx="463" cy="126" r="4.5" class="ic-f"/><line x1="463" y1="130" x2="463" y2="134" class="ic-t"/><path d="M617,106 q3.5,-3 7,0 t7,0" class="ic-d"/><path d="M566,16 q3.5,-3 7,0 t7,0" class="ic-d"/><path d="M768,53 q3.5,-3 7,0 t7,0" class="ic-d"/><path d="M513,115 q3.5,-3 7,0 t7,0" class="ic-d"/><path d="M461,71 q3.5,-3 7,0 t7,0" class="ic-d"/><path d="M668,35 q3.5,-3 7,0 t7,0" class="ic-d"/><path d="M432,19 q3.5,-3 7,0 t7,0" class="ic-d"/></g><text x="550" y="433" class="rl">THE RUNESPEAK PLAINS</text><text x="700" y="258" class="rl">THE OBSIDIAN PEAKS</text><text x="300" y="328" class="rl">THE VERDANT WASTES</text><text x="800" y="468" class="rl">THE AZURE SEA</text><text x="450" y="223" class="rl">THE IRONWOOD FOREST</text><text x="600" y="118" class="rl">THE SCORCHING DESERTS</text><g class="plc"><a href="#PLACE_0001"><title>Runespeak Citadel: The capital city of the Runespeak Plains, where humans and elves trade rune-etched goods and conduct political negotiations.</title><rect x="545.0" y="450.0" width="10" height="10" class="pin"/><text x="559" y="459" class="pl" text-anchor="start">Runespeak Citadel</text></a><a href="#PLACE_0002"><title>Obsidian Forge: A dwarven temple where rune-etched minerals are refined and magical tools are crafted.</title><path d="M700.0,273.0 L706.0,285.0 L694.0,285.0 z" class="pin"/><text x="709" y="284" class="pl" text-anchor="start">Obsidian Forge</text></a><a href="#PLACE_0003"><title>Verdant Nexus: A central temple where elves and demons mediate the volatile magic of the jungle.</title><path d="M300.0,343.0 L306.0,355.0 L294.0,355.0 z" class="pin"/><text x="309" y="354" class="pl" text-anchor="start">Verdant Nexus</text></a><a href="#PLACE_0004"><title>Azure Harbor: A bustling harbor where rune-etched ships dock and trade goods with distant lands.</title><circle cx="800.0" cy="490.0" r="6" class="pin"/><path d="M800.0,486.0 v8 M797.0,491.0 q3,4 6,0" class="pin-in"/><text x="809" y="494" class="pl" text-anchor="start">Azure Harbor</text></a><a href="#PLACE_0005"><title>Ironwood Spire: A temple where dwarves and elves craft rune-etched wood and maintain the forest&#x27;s magic.</title><path d="M450.0,238.0 L456.0,250.0 L444.0,250.0 z" class="pin"/><text x="459" y="249" class="pl" text-anchor="start">Ironwood Spire</text></a><a href="#PLACE_0006"><title>Scorching Citadel: A city built in the desert where humans and demons trade rune-etched minerals and magical artifacts.</title><rect x="595.0" y="135.0" width="10" height="10" class="pin"/><text x="609" y="144" class="pl" text-anchor="start">Scorching Citadel</text></a></g><g transform="translate(940,630)" opacity=".8"><circle r="26" fill="#f3ecd8" stroke="#7a6a55"/><path d="M0,-22 L5,0 L0,22 L-5,0 z" fill="#7a6a55"/><path d="M0,-22 L5,0 L-5,0 z" fill="#8b2e2e"/><text y="-30" text-anchor="middle" font-size="12" fill="#4a3f33">N</text></g></svg></div>
+    <div class="place" aria-live="polite">
+      <img id="p-img" src="assets/place-1.webp" width="960" height="528" alt="Generated picture of Runespeak Citadel">
+      <div class="place-text"><h2 id="p-name" style="font-size:1.7rem">Runespeak Citadel</h2><p id="p-desc">The capital city of the Runespeak Plains, where humans and elves trade rune-etched goods and conduct political negotiations.</p></div>
+      <div class="pick" id="pick"></div>
+    </div>
+  </div>
+  <div class="wrap credit" style="display:block"><p>One world made with the studio. It started from “a world where elves, dwarf, demon, monster, human lives”; the AI proposed the regions, places, descriptions and pictures. Choose a place to see it.</p></div>
+</div>
+
+<section>
+  <div class="wrap watch">
+    <div>
+      <h2>Watch part of an episode</h2>
+      <p>This is 26 seconds of a 3-minute episode set in that world. The script, pictures, voices and music are all generated.</p>
+      <p>Most shots, including these, are still pictures with a slow pan or zoom. The app animates only the key shots, because each 2-second clip takes several minutes on an 8&nbsp;GB graphics card.</p>
+    </div>
+    <video controls preload="none" playsinline poster="assets/excerpt-poster.webp" width="1280" height="720" aria-label="Excerpt from a generated episode, with subtitles"><source src="assets/excerpt.mp4" type="video/mp4"></video>
+  </div>
+</section>
+
+<section id="how" class="shade">
+  <div class="wrap">
+    <h2>How it works</h2>
+    <p>You work through three levels. At each one the AI drafts and you edit, ask again or approve. Drawing and rendering cost far more time than writing, so the script is settled before any shot is drawn.</p>
+    <ol class="route">
+      <li><h3>World</h3><p>Choose an art style, how much magic exists and a technology level. The AI suggests a name, rules, factions, a calendar, planets, species, regions and places, then draws the map.</p><p class="you">You tick, edit or re-suggest each section, then save.</p></li>
+      <li><h3>Story</h3><p>Write a few lines of idea. The AI expands them into an outline with a summary for each episode, then picks a cast and settings, reusing what the world already has. A character can also arrive from another world.</p><p class="you">You approve the outline, then the cast, then the places and artifacts.</p></li>
+      <li><h3>Episode</h3><p>The AI writes the scenes and checks them for continuity errors, such as a dead character speaking. Then it records voices, draws every shot, animates key shots, adds music and joins it all together.</p><p class="you">You approve the script, then the images, then the final video.</p></li>
+    </ol>
+    <p>Published episodes leave a recap and lasting events behind, such as deaths and journeys, and later episodes read them.</p>
+  </div>
+</section>
+
+<section>
+  <div class="wrap cast">
+    <div>
+      <h2>Characters keep a face and a wardrobe</h2>
+      <p>Each character has a fixed appearance, a reference portrait and a designed voice. New pictures are steered towards that portrait, and approving an episode’s images locks the face.</p>
+      <p>Outfits are drawn once and reused. Matching is good but not perfect, which is why you review the images before any video is made.</p>
+    </div>
+    <figure>
+      <div class="outfits">
+        <img src="assets/lyra-front.webp" width="520" height="760" loading="lazy" alt="Lyra, a silver-haired elf in a green and cream cloak">
+        <img src="assets/lyra-outfit_O2.webp" width="520" height="760" loading="lazy" alt="Lyra in a hooded green tunic outfit">
+        <img src="assets/lyra-outfit_O3.webp" width="520" height="760" loading="lazy" alt="Lyra in a long green gown and shawl">
+      </div>
+      <figcaption>Lyra, an elf from the world above: her front view and two more outfits.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<section id="setup" class="shade">
+  <div class="wrap">
+    <h2>Set it up</h2>
+    <p>The commands are for PowerShell on Windows. The project was built on a laptop with an RTX&nbsp;4060 (8&nbsp;GB) and 16&nbsp;GB of memory. The full set of image, video and music models is about 40&nbsp;GB, and the voice models download later on first use.</p>
+    <ol class="steps">
+      <li><h3>Install the programs it relies on</h3>
+        <ul class="plain">
+          <li><a href="https://www.python.org/downloads/windows/">Python</a> 3.12 or later, and <a href="https://git-scm.com/download/win">Git</a></li>
+          <li><a href="https://www.mongodb.com/try/download/community">MongoDB Community Server</a>, which stores worlds and stories. Keep “Install MongoD as a Service” ticked.</li>
+          <li><a href="https://ollama.com/download">Ollama</a>, which runs the writing model</li>
+          <li><a href="https://docs.comfy.org/installation/comfyui_portable_windows">ComfyUI</a>, which makes the images, video, voices and music</li>
+          <li>FFmpeg, which joins everything into one video:</li>
+        </ul>
+        <div class="code"><pre><code>winget install Gyan.FFmpeg</code></pre></div></li>
+      <li><h3>Download the writing models</h3>
+        <div class="code"><pre><code>ollama pull qwen3:4b
+ollama pull nomic-embed-text</code></pre></div></li>
+      <li><h3>Get the app</h3>
+        <p>Open a new terminal so FFmpeg is found. The last line tells the app to use the writing model you just downloaded.</p>
+        <div class="code"><pre><code>git clone https://github.com/preeti-0001/AI_Multiverse_Generator.git
+cd AI_Multiverse_Generator
+py -3 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -e ".[dev]"
+"OLLAMA_MODEL=qwen3:4b" | Out-File .env -Encoding ascii</code></pre></div></li>
+      <li><h3>Add the ComfyUI models</h3>
+        <p>Install two node packs with ComfyUI-Manager: <a href="https://github.com/cubiq/ComfyUI_IPAdapter_plus">ComfyUI_IPAdapter_plus</a> and <a href="https://github.com/1038lab/ComfyUI-QwenTTS">ComfyUI-QwenTTS</a>. Then put these files in <code>ComfyUI\models\</code>, using exactly these names.</p>
+        <div class="scroll" tabindex="0" role="region" aria-label="Model files"><table>
+          <thead><tr><th>File</th><th>Folder</th><th>Used for</th><th>Size</th></tr></thead>
+          <tbody>
+          <tr><td><a href="https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0/resolve/main/sd_xl_base_1.0.safetensors"><code>sd_xl_base_1.0.safetensors</code></a></td><td><code>checkpoints</code></td><td>Pictures</td><td class="n">6.9 GB</td></tr>
+          <tr><td><a href="https://huggingface.co/h94/IP-Adapter/resolve/main/models/image_encoder/model.safetensors"><code>CLIP-ViT-H-14-laion2B-s32B-b79K.safetensors</code></a><br>Downloads as <code>model.safetensors</code>; rename it</td><td><code>clip_vision</code></td><td>Consistent style</td><td class="n">2.5 GB</td></tr>
+          <tr><td><a href="https://huggingface.co/h94/IP-Adapter/resolve/main/sdxl_models/ip-adapter-plus_sdxl_vit-h.safetensors"><code>ip-adapter-plus_sdxl_vit-h.safetensors</code></a></td><td><code>ipadapter</code></td><td>Consistent style</td><td class="n">0.8 GB</td></tr>
+          <tr><td><a href="https://huggingface.co/h94/IP-Adapter-FaceID/resolve/main/ip-adapter-faceid-plusv2_sdxl.bin"><code>ip-adapter-faceid-plusv2_sdxl.bin</code></a></td><td><code>ipadapter</code></td><td>Matching faces</td><td class="n">1.5 GB</td></tr>
+          <tr><td><a href="https://huggingface.co/h94/IP-Adapter-FaceID/resolve/main/ip-adapter-faceid-plusv2_sdxl_lora.safetensors"><code>ip-adapter-faceid-plusv2_sdxl_lora.safetensors</code></a></td><td><code>loras</code></td><td>Matching faces</td><td class="n">0.4 GB</td></tr>
+          <tr><td><a href="https://huggingface.co/Comfy-Org/Wan_2.2_ComfyUI_Repackaged/resolve/main/split_files/diffusion_models/wan2.2_ti2v_5B_fp16.safetensors"><code>wan2.2_ti2v_5B_fp16.safetensors</code></a></td><td><code>diffusion_models</code></td><td>Animated shots</td><td class="n">10.0 GB</td></tr>
+          <tr><td><a href="https://huggingface.co/Comfy-Org/Wan_2.2_ComfyUI_Repackaged/resolve/main/split_files/vae/wan2.2_vae.safetensors"><code>wan2.2_vae.safetensors</code></a></td><td><code>vae</code></td><td>Animated shots</td><td class="n">1.4 GB</td></tr>
+          <tr><td><a href="https://huggingface.co/Comfy-Org/Wan_2.1_ComfyUI_repackaged/resolve/main/split_files/text_encoders/umt5_xxl_fp8_e4m3fn_scaled.safetensors"><code>umt5_xxl_fp8_e4m3fn_scaled.safetensors</code></a></td><td><code>text_encoders</code></td><td>Animated shots</td><td class="n">6.7 GB</td></tr>
+          <tr><td><a href="https://huggingface.co/Comfy-Org/ace_step_1.5_ComfyUI_files/blob/main/checkpoints/ace_step_1.5_turbo_aio.safetensors"><code>ace_step_1.5_turbo_aio.safetensors</code></a></td><td><code>checkpoints</code></td><td>Music</td><td class="n">10.0 GB</td></tr>
+          </tbody></table></div>
+        <p><strong>To start with less,</strong> skip the animated-shot and music files (28&nbsp;GB) and use the draft profile shown in the next step. Its episodes use moving stills and have no music.</p>
+        <p>Face matching also needs <code>insightface</code> and <code>onnxruntime</code> inside ComfyUI’s own Python. The <a href="https://github.com/preeti-0001/AI_Multiverse_Generator/blob/main/docs/COMFYUI_SETUP.md#3a-face-matching-ip-adapter-faceid-recommended-for-realistic-mode">setup guide</a> covers that. To go without it, set <code>use_faceid: false</code> under <code>image:</code> in <code>config/settings.yaml</code>.</p></li>
+      <li><h3>Check, then open the studio</h3>
+        <p>Start ComfyUI, then run these from the project folder. <code>mvgen doctor</code> lists anything still missing.</p>
+        <div class="code"><pre><code>mvgen init
+mvgen doctor
+mvgen web</code></pre></div>
+        <p>Or, with the smaller set of files:</p>
+        <div class="code"><pre><code>mvgen init
+mvgen --profile draft doctor
+mvgen --profile draft web</code></pre></div>
+        <p>The studio is at <code>http://127.0.0.1:8000</code>. Leave the terminal open while you use it.</p></li>
+    </ol>
+  </div>
+</section>
+
+<section id="use">
+  <div class="wrap">
+    <h2>Make your first episode</h2>
+    <ol class="steps">
+      <li><h3>Create a world</h3><p>On the home page choose <strong>New world</strong>. Pick the art style, magic and technology, and add an idea if you have one. Choose <strong>Suggest the details</strong>, go through the suggestions, then <strong>Save the world</strong>.</p></li>
+      <li><h3>Start a story</h3><p>In the world’s stories tab, start a new story. Write your idea, then set the number of episodes and their length. For a first run, choose one episode of 2 minutes.</p><p>Tick <strong>Quick mode</strong> if you want the app to approve every step and render episode&nbsp;1 by itself. You can still edit everything afterwards.</p></li>
+      <li><h3>Approve the plan</h3><p>Go through the outline, the cast, and the places and artifacts. Look hardest at how new characters are described, because that text decides their face in every picture.</p></li>
+      <li><h3>Approve the script</h3><p>Open the episode and choose <strong>Write the script</strong>. Edit scenes in place, move them, or ask for a rewrite. Approving the script starts the render.</p></li>
+      <li><h3>Review the images, then the video</h3><p>The render stops twice for you. Approve, or leave a note with one change in it, such as “make the hall darker; keep the banners”. Only the parts that depend on the change are made again.</p></li>
+      <li><h3>Find your video</h3><p>Play it on the episode page, or open <code>stories\EP_0001\final\episode.mp4</code>, using your episode’s number. The subtitles are saved beside it.</p></li>
+    </ol>
+  </div>
+</section>
+
+<section id="commands" class="shade">
+  <div class="wrap">
+    <h2>Commands</h2>
+    <p>The studio does nearly everything. These are for setup, backups and rendering from a terminal.</p>
+    <div class="scroll" tabindex="0" role="region" aria-label="Commands"><table class="commands">
+      <thead><tr><th>Command</th><th>What it does</th></tr></thead>
+      <tbody>
+      <tr><td><code>mvgen init</code></td><td>Creates the folders and database indexes</td></tr>
+      <tr><td><code>mvgen doctor</code></td><td>Checks MongoDB, the writing model, FFmpeg, and ComfyUI’s nodes and files</td></tr>
+      <tr><td><code>mvgen web</code></td><td>Opens the studio</td></tr>
+      <tr><td><code>mvgen episode run EP_0001</code></td><td>Renders an episode with an approved script, up to its next review</td></tr>
+      <tr><td><code>mvgen episode approve EP_0001</code></td><td>Approves the review it is waiting at</td></tr>
+      <tr><td><code>mvgen episode status EP_0001</code></td><td>Shows each render stage</td></tr>
+      <tr><td><code>mvgen unlock CHAR_0001</code></td><td>Lets a locked face change again</td></tr>
+      <tr><td><code>mvgen export</code></td><td>Backs up worlds, characters and stories as JSON in <code>data\exports</code></td></tr>
+      <tr><td><code>mvgen reindex</code></td><td>Rebuilds the memory used to find relevant characters and places</td></tr>
+      </tbody></table></div>
+    <p>Add <code>--profile draft</code> straight after <code>mvgen</code> for a fast preview, or <code>--profile final</code> for higher quality. Every other setting is explained in <code>config/settings.yaml</code>.</p>
+  </div>
+</section>
+
+<section id="help">
+  <div class="wrap">
+    <h2>Fix a problem</h2>
+    <p>Run <code>mvgen doctor</code> first. The studio’s <strong>Logs</strong> page shows errors from each job.</p>
+    <dl>
+      <dt>The writing model is reported as not installed</dt><dd>Check that <code>.env</code> contains <code>OLLAMA_MODEL=qwen3:4b</code>. The default name in the settings file is different.</dd>
+      <dt>FFmpeg is not found</dt><dd>Open a new terminal. If that doesn’t help, run <code>$env:Path += ";$env:LOCALAPPDATA\Microsoft\WinGet\Links"</code>.</dd>
+      <dt>Video runs out of graphics memory</dt><dd>Add <code>--lowvram</code> to the line in ComfyUI’s <code>run_nvidia_gpu.bat</code> that starts <code>main.py</code>. If it still fails, lower <code>video.tile_size</code> to 192.</dd>
+      <dt>Rendering takes too long</dt><dd>Set <code>video.max_clips</code> to 3 to animate only three shots, or use the draft profile.</dd>
+      <dt>ComfyUI stopped halfway</dt><dd>Restart it, then continue the render from the episode page. Finished images and clips are kept.</dd>
+    </dl>
+  </div>
+</section>
+
+<section class="shade">
+  <div class="wrap duo">
+    <div><h2>Before you publish a video</h2>
+      <p>The face-matching models are licensed for non-commercial research only. Set <code>publishable: true</code> in <code>config/settings.yaml</code> to render without them.</p></div>
+    <div><h2>Read more</h2>
+      <ul class="plain">
+        <li><a href="https://github.com/preeti-0001/AI_Multiverse_Generator/blob/main/docs/COMFYUI_SETUP.md">Full setup guide</a>, with tuning advice</li>
+        <li><a href="https://github.com/preeti-0001/AI_Multiverse_Generator/blob/main/docs/REVIEW_PROTOCOL.md">What to look for at each review</a></li>
+        <li><a href="https://github.com/preeti-0001/AI_Multiverse_Generator/blob/main/docs/DESIGN.md">How the system is designed</a></li>
+      </ul></div>
+  </div>
+</section>
+</main>
+
+<footer><div class="wrap"><p>AI Multiverse Generator. <a href="https://github.com/preeti-0001/AI_Multiverse_Generator">Code on GitHub</a></p></div></footer>
+
+<script>
+const places = [
+  ["Runespeak Citadel", "The capital city of the Runespeak Plains, where humans and elves trade rune-etched goods and conduct political negotiations."],
+  ["Obsidian Forge", "A dwarven temple where rune-etched minerals are refined and magical tools are crafted."],
+  ["Verdant Nexus", "A central temple where elves and demons mediate the volatile magic of the jungle."],
+  ["Azure Harbor", "A bustling harbor where rune-etched ships dock and trade goods with distant lands."],
+  ["Ironwood Spire", "A temple where dwarves and elves craft rune-etched wood and maintain the forest's magic."],
+  ["Scorching Citadel", "A city built in the desert where humans and demons trade rune-etched minerals and magical artifacts."]
+];
+const $ = id => document.getElementById(id);
+const pins = places.map((_, i) => document.querySelector(`.map a[href="#PLACE_000${i + 1}"]`));
+const buttons = places.map(([name], i) => {
+  const b = document.createElement("button");
+  b.type = "button"; b.textContent = name; b.onclick = () => show(i);
+  $("pick").append(b);
+  return b;
+});
+function show(i) {
+  const [name, text] = places[i];
+  $("p-img").src = `assets/place-${i + 1}.webp`;
+  $("p-img").alt = `Generated picture of ${name}`;
+  $("p-name").textContent = name;
+  $("p-desc").textContent = text;
+  buttons.forEach((b, j) => b.setAttribute("aria-pressed", j === i));
+  pins.forEach((p, j) => p.classList.toggle("hl", j === i));
+}
+pins.forEach((p, i) => p.addEventListener("click", e => { e.preventDefault(); show(i); }));
+show(0);
+
+document.querySelectorAll(".code").forEach(box => {
+  const b = document.createElement("button");
+  b.type = "button"; b.className = "copy"; b.textContent = "Copy";
+  b.onclick = async () => {
+    try { await navigator.clipboard.writeText(box.querySelector("code").textContent); b.textContent = "Copied"; }
+    catch { b.textContent = "Press Ctrl+C"; getSelection().selectAllChildren(box.querySelector("code")); }
+    setTimeout(() => b.textContent = "Copy", 1800);
+  };
+  box.append(b);
+});
+</script>
+</body>
+</html>
